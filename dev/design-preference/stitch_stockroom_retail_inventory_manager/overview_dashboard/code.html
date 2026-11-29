@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{"colors":{"surface":"#f9faf5","inverse-on-surface":"#f0f1ec","on-primary-container":"#96ccab","on-surface":"#1a1c19","primary-container":"#24583e","on-secondary-container":"#636562","secondary":"#5d5f5c","on-primary-fixed-variant":"#1b5037","background":"#f9faf5","outline":"#717972","error-container":"#ffdad6","on-surface-variant":"#414943","tertiary-fixed":"#ffddbb","on-error-container":"#93000a","tertiary":"#523000","surface-variant":"#e2e3de","on-tertiary-fixed":"#2b1700","surface-container-high":"#e8e9e4","on-tertiary-fixed-variant":"#673d00","error":"#ba1a1a","secondary-fixed":"#e2e3de","inverse-primary":"#9cd3b1","on-tertiary-container":"#ffb050","surface-container-low":"#f3f4ef","primary-fixed-dim":"#9cd3b1","primary":"#064028","on-tertiary":"#ffffff","on-secondary-fixed-variant":"#454744","on-primary-fixed":"#002112","tertiary-container":"#724400","surface-container-lowest":"#ffffff","on-secondary":"#ffffff","inverse-surface":"#2f312e","outline-variant":"#c0c9c1","on-background":"#1a1c19","surface-dim":"#d9dad5","surface-container":"#edeee9","on-error":"#ffffff","on-primary":"#ffffff","secondary-fixed-dim":"#c6c7c3","primary-fixed":"#b7efcc","surface-bright":"#f9faf5","on-secondary-fixed":"#1a1c1a","surface-tint":"#35684d","tertiary-fixed-dim":"#ffb867","surface-container-highest":"#e2e3de","secondary-container":"#e2e3de"},"borderRadius":{"DEFAULT":"0.125rem","lg":"0.25rem","xl":"0.5rem","full":"0.75rem"},"spacing":{"gutter":"1rem","margin-mobile":"1rem","space-sm":"0.5rem","margin":"1.5rem","gutter-compact":"0.5rem","space-xl":"1.5rem","space-xs":"0.25rem","space-lg":"1rem","space-md":"0.75rem"},"fontFamily":{"label-md":["Inter"],"headline-lg":["Inter"],"headline-xl":["Inter"],"headline-sm":["Inter"],"body-lg":["Inter"],"headline-md":["Inter"],"tabular-md":["Inter"],"body-sm":["Inter"],"tabular-sm":["Inter"],"label-sm":["Inter"],"body-md":["Inter"]},"fontSize":{"label-md":["0.8125rem",{"lineHeight":"1.125rem","fontWeight":"500"}],"headline-lg":["1.5rem",{"lineHeight":"2rem","letterSpacing":"-0.015em","fontWeight":"600"}],"headline-xl":["2rem",{"lineHeight":"2.5rem","letterSpacing":"-0.02em","fontWeight":"600"}],"headline-sm":["0.875rem",{"lineHeight":"1.25rem","letterSpacing":"-0.005em","fontWeight":"600"}],"body-lg":["1rem",{"lineHeight":"1.5rem","fontWeight":"400"}],"headline-md":["1.125rem",{"lineHeight":"1.5rem","letterSpacing":"-0.01em","fontWeight":"600"}],"tabular-md":["0.875rem",{"lineHeight":"1.25rem","fontWeight":"500"}],"body-sm":["0.75rem",{"lineHeight":"1rem","fontWeight":"400"}],"tabular-sm":["0.75rem",{"lineHeight":"1rem","fontWeight":"500"}],"label-sm":["0.6875rem",{"lineHeight":"0.875rem","letterSpacing":"0.02em","fontWeight":"500"}],"body-md":["0.875rem",{"lineHeight":"1.25rem","fontWeight":"400"}]}}}}</script></head><body class="bg-surface font-body-md text-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 h-screen w-60 bg-surface-container-lowest z-50 flex flex-col justify-between border-r border-surface-variant shadow-[0_1px_8px_rgba(0,0,0,0.02)]"><div class="flex flex-col flex-1 overflow-y-auto"><div class="h-16 px-space-md flex items-center justify-between border-b border-surface-variant"><div class="flex items-center gap-space-sm"><img alt="Stockroom Brand Icon" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrB23oegJusAV6FeX-dw2Iem72O9zg0ZwJGFmZZQmkfmB1GG2z14c6PzHZrUT6cIcZhRm3lIFB2A7uJL4a0mulzfkApxEKqyY4MAVFEps3FFAc4s1e_yX4uFcTZSx3iWNZ47fJFznWLXqZsIlJzPkVWPx50lSDhjiMXqlC8D32lwzqmFl0ab9_m_hjaQyvnWIyX-xq4pHvoxSc2mCpQuxycnc22yRLq7deAufQXie5vyMA"/><span class="font-headline-sm text-headline-sm text-on-surface tracking-tight font-semibold">Stockroom</span></div><span class="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Boutique</span></div><div class="px-space-md pt-space-lg"><span class="px-space-xs font-label-sm text-label-sm uppercase tracking-wider text-outline">Inventory</span><nav class="mt-space-xs flex flex-col gap-0.5" data-active-classes="bg-surface-container-high text-primary font-semibold"><a aria-current="page" class="flex items-center gap-space-sm px-space-sm py-2 rounded transition-colors bg-surface-container-high text-primary font-semibold" data-path="overview" href="#"><span class="material-symbols-outlined text-[1.125rem]">grid_view</span><span class="font-body-md text-body-md">Overview</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="products" href="#"><span class="material-symbols-outlined text-[1.125rem]">inventory_2</span><span class="font-body-md text-body-md">Products</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="categories" href="#"><span class="material-symbols-outlined text-[1.125rem]">label</span><span class="font-body-md text-body-md">Categories</span></a><a class="flex items-center justify-between px-space-sm py-2 rounded text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="low-stock" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[1.125rem]">warning</span><span class="font-body-md text-body-md">Low Stock</span></div><span class="px-1.5 py-0.5 rounded bg-error-container text-on-error-container font-tabular-sm text-tabular-sm font-semibold">12</span></a></nav></div><div class="px-space-md pt-space-lg"><span class="px-space-xs font-label-sm text-label-sm uppercase tracking-wider text-outline">Preferences</span><nav class="mt-space-xs flex flex-col gap-0.5" data-active-classes="bg-surface-container-high text-primary font-semibold"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="settings" href="#"><span class="material-symbols-outlined text-[1.125rem]">settings</span><span class="font-body-md text-body-md">Settings</span></a></nav></div></div><div class="p-space-md border-t border-surface-variant bg-surface-container-lowest"><div class="flex items-center justify-between gap-space-xs"><div class="flex items-center gap-space-sm overflow-hidden"><img alt="Profile" class="w-8 h-8 rounded-full object-cover shrink-0" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAj4Y5mc6UcVhDcYOk31NnJmEsMsWyMU5zcdEhH-4kly7pFxbryGQXt3Wf-Hag7Z5MAO10myGGP8vohho5f5X_iNm9W8povCaWWmVLvgdszUH-x89a6AHTfAx1x5y9YPw_J2T6BR9g1Vf6cleKyKkEAoj-oYwq_0CIZEbLsSM6jvd8zuBpVHBE7FHxo4PxUZtR1HF0H_kA8V8noEBEpsyivUEl4nHqN-Cb6gdIMELMS"/><div class="flex flex-col min-w-0"><span class="font-body-md text-body-md text-on-surface font-semibold truncate">Rajesh Sharma</span><span class="font-body-sm text-body-sm text-on-surface-variant truncate">Admin / Owner</span></div></div><button class="p-1 text-on-surface-variant hover:text-error hover:bg-error-container rounded transition-colors" title="Log out" type="button"><span class="material-symbols-outlined text-[1.25rem]">logout</span></button></div></div></aside><div class="pl-60"><header class="fixed top-0 left-60 right-0 h-16 bg-surface-container-lowest/90 backdrop-blur-xl border-b border-surface-variant z-40 flex items-center justify-between px-space-xl"><div class="flex items-center gap-space-xs font-body-sm text-body-sm text-on-surface-variant"><span class="hover:text-on-surface cursor-pointer">Stockroom</span><span class="material-symbols-outlined text-[0.875rem] text-outline">chevron_right</span><span class="text-on-surface font-semibold">Inventory Management</span></div><div class="flex items-center gap-space-md"><div class="relative flex items-center"><span class="material-symbols-outlined absolute left-space-sm text-outline text-[1.125rem]">search</span><input class="w-72 h-8 pl-8 pr-12 rounded bg-surface border border-outline-variant text-on-surface font-body-sm text-body-sm placeholder:text-outline focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all" placeholder="Search products, SKUs, aromas..." type="text"/><kbd class="absolute right-space-xs px-1.5 py-0.5 rounded bg-surface-container-high border border-outline-variant font-label-sm text-label-sm text-on-surface-variant">⌘K</kbd></div><button class="relative p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high rounded transition-colors" title="Notifications" type="button"><span class="material-symbols-outlined text-[1.25rem]">notifications</span><span class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-error ring-2 ring-surface-container-lowest"></span></button><div class="h-5 w-px bg-outline-variant"></div><button class="h-8 px-space-md flex items-center gap-space-xs rounded bg-primary-container text-on-primary hover:bg-primary transition-colors font-label-md text-label-md" type="button"><span class="material-symbols-outlined text-[1.125rem]">add</span><span>Add Product</span></button><img alt="Profile" class="w-8 h-8 rounded-full object-cover shrink-0 ring-1 ring-outline-variant" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAj4Y5mc6UcVhDcYOk31NnJmEsMsWyMU5zcdEhH-4kly7pFxbryGQXt3Wf-Hag7Z5MAO10myGGP8vohho5f5X_iNm9W8povCaWWmVLvgdszUH-x89a6AHTfAx1x5y9YPw_J2T6BR9g1Vf6cleKyKkEAoj-oYwq_0CIZEbLsSM6jvd8zuBpVHBE7FHxo4PxUZtR1HF0H_kA8V8noEBEpsyivUEl4nHqN-Cb6gdIMELMS"/></div></header><main class="w-full pt-16 bg-surface min-h-screen"><div class="flex flex-col w-full">
+<!-- Interactive View State Management script is embedded at bottom -->
+<!-- Top Hero Header Bar within canvas -->
+<section class="px-space-xl pt-space-lg pb-space-md">
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-space-md">
+<div>
+<div class="flex items-center gap-space-xs">
+<span class="inline-block w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-outline">Real-time Stock Ledger</span>
+</div>
+<h1 class="font-headline-xl text-headline-xl text-on-surface tracking-tight mt-0.5">Overview</h1>
+<p class="font-body-md text-body-md text-on-surface-variant">Here’s what’s happening with your inventory today.</p>
+</div>
+<div class="flex items-center gap-space-sm shrink-0">
+<button class="h-8 px-space-md rounded bg-surface-container-high hover:bg-surface-variant text-on-surface font-label-md text-label-md transition-colors flex items-center gap-space-xs shadow-sm" type="button">
+<span class="material-symbols-outlined text-[1.125rem] text-secondary">tune</span>
+<span>Filter View</span>
+</button>
+<a class="h-8 px-space-md rounded bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md transition-colors flex items-center gap-space-xs shadow-sm border border-outline-variant" href="#">
+<span class="material-symbols-outlined text-[1.125rem] text-secondary">inventory_2</span>
+<span>View Inventory</span>
+</a>
+<button class="h-8 px-space-md rounded bg-primary-container text-on-primary hover:bg-primary transition-colors font-label-md text-label-md flex items-center gap-space-xs shadow-sm" type="button">
+<span class="material-symbols-outlined text-[1.125rem]">add</span>
+<span>Add Product</span>
+</button>
+</div>
+</div>
+</section>
+<!-- Key Metrics / KPI Cards (Grid of 4) -->
+<section class="px-space-xl pb-space-lg">
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-md">
+<!-- Metric 1: Total Products -->
+<div class="bg-surface-container-lowest p-space-md rounded-lg shadow-sm hover:shadow-md transition-shadow relative overflow-hidden group">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-secondary font-medium">Total Products</span>
+<span class="material-symbols-outlined text-[1.25rem] text-primary-container">inventory</span>
+</div>
+<div class="mt-space-sm flex items-baseline gap-space-xs">
+<span class="font-headline-xl text-headline-xl text-on-surface tracking-tight tabular-nums font-semibold">248</span>
+<span class="font-body-sm text-body-sm text-secondary">items</span>
+</div>
+<div class="mt-space-xs flex items-center justify-between pt-space-xs">
+<div class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-container-low text-primary text-label-sm font-label-sm">
+<span class="material-symbols-outlined text-[0.875rem]">trending_up</span>
+<span>+14 this month</span>
+</div>
+<span class="font-body-sm text-body-sm text-outline">Unique SKUs</span>
+</div>
+</div>
+<!-- Metric 2: Total Stock Units -->
+<div class="bg-surface-container-lowest p-space-md rounded-lg shadow-sm hover:shadow-md transition-shadow relative overflow-hidden group">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-secondary font-medium">Total Stock Units</span>
+<span class="material-symbols-outlined text-[1.25rem] text-secondary">shelves</span>
+</div>
+<div class="mt-space-sm flex items-baseline gap-space-xs">
+<span class="font-headline-xl text-headline-xl text-on-surface tracking-tight tabular-nums font-semibold">1,842</span>
+<span class="font-body-sm text-body-sm text-secondary">pieces</span>
+</div>
+<div class="mt-space-xs flex items-center justify-between pt-space-xs">
+<div class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-container-low text-primary text-label-sm font-label-sm">
+<span class="material-symbols-outlined text-[0.875rem]">arrow_upward</span>
+<span>+120 units</span>
+</div>
+<span class="font-body-sm text-body-sm text-outline">Warehouse & Front</span>
+</div>
+</div>
+<!-- Metric 3: Inventory Cost Value -->
+<div class="bg-surface-container-lowest p-space-md rounded-lg shadow-sm hover:shadow-md transition-shadow relative overflow-hidden group">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-secondary font-medium">Inventory Cost Value</span>
+<span class="material-symbols-outlined text-[1.25rem] text-tertiary">payments</span>
+</div>
+<div class="mt-space-sm flex items-baseline gap-space-xs">
+<span class="font-headline-xl text-headline-xl text-on-surface tracking-tight tabular-nums font-semibold">₹4,82,650</span>
+</div>
+<div class="mt-space-xs flex items-center justify-between pt-space-xs">
+<span class="font-label-sm text-label-sm text-secondary">₹8,45,200 retail value</span>
+<span class="inline-flex items-center px-1.5 py-0.2 rounded bg-surface-container-low text-tertiary-container font-label-sm text-label-sm font-semibold">42.9% margin</span>
+</div>
+</div>
+<!-- Metric 4: Low Stock Items -->
+<div class="bg-surface-container-lowest p-space-md rounded-lg shadow-sm hover:shadow-md transition-shadow relative overflow-hidden group">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-secondary font-medium">Low Stock Items</span>
+<span class="material-symbols-outlined text-[1.25rem] text-error">priority_high</span>
+</div>
+<div class="mt-space-sm flex items-baseline gap-space-xs">
+<span class="font-headline-xl text-headline-xl text-on-surface tracking-tight tabular-nums font-semibold">12</span>
+<span class="font-body-sm text-body-sm text-error font-medium">items</span>
+</div>
+<div class="mt-space-xs flex items-center justify-between pt-space-xs">
+<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-error-container text-on-error-container text-label-sm font-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-error"></span>
+            3 out of stock
+          </span>
+<span class="font-body-sm text-body-sm text-outline">Action required</span>
+</div>
+</div>
+</div>
+</section>
+<!-- Main Content Split Canvas (8 cols / 4 cols) -->
+<section class="px-space-xl pb-space-xl">
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
+<!-- LEFT COLUMN: Main Dash Operations (8 cols) -->
+<div class="lg:col-span-8 flex flex-col gap-space-lg">
+<!-- Inventory Value & Stock Trends Chart Card -->
+<div class="bg-surface-container-lowest rounded-lg p-space-lg shadow-sm">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between pb-space-md gap-space-sm">
+<div>
+<div class="flex items-center gap-space-xs">
+<span class="font-label-sm text-label-sm uppercase tracking-widest text-secondary font-semibold">Valuation Matrix</span>
+<span class="text-outline">/</span>
+<span class="font-body-sm text-body-sm text-primary font-medium">H2 Performance</span>
+</div>
+<h2 class="font-headline-md text-headline-md text-on-surface tracking-tight mt-0.5">Inventory Value & Stock Trends</h2>
+</div>
+<div class="flex items-center gap-space-md">
+<div class="flex items-center gap-space-sm font-label-sm text-label-sm text-secondary">
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-sm bg-primary-container"></span>
+<span>Cost (₹4.82L)</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-sm bg-inverse-primary"></span>
+<span>Retail (₹8.45L)</span>
+</div>
+</div>
+<div class="inline-flex p-0.5 rounded bg-surface-container-low text-on-surface-variant font-label-sm text-label-sm">
+<button class="px-2 py-1 rounded bg-surface-container-lowest shadow-sm text-primary font-semibold" type="button">6M</button>
+<button class="px-2 py-1 rounded hover:text-on-surface text-secondary" type="button">1Y</button>
+<button class="px-2 py-1 rounded hover:text-on-surface text-secondary" type="button">All</button>
+</div>
+</div>
+</div>
+<!-- SVG Visual Chart Container -->
+<div class="relative w-full h-64 pt-2">
+<!-- Simulated interactive hovering state card -->
+<div class="absolute top-6 left-1/2 -translate-x-1/2 bg-inverse-surface text-inverse-on-surface px-3 py-1.5 rounded shadow-lg pointer-events-none z-10 transition-opacity duration-150 flex flex-col items-center" id="chartTooltip">
+<span class="font-label-sm text-label-sm text-surface-variant tracking-wide">Oct 2024 • Closing Peak</span>
+<span class="font-tabular-md text-tabular-md font-semibold text-inverse-on-surface">Cost: ₹4,82,650 • 1,842 pcs</span>
+</div>
+<!-- SVG Line & Fill Chart -->
+<svg class="w-full h-full overflow-visible" preserveaspectratio="none" viewbox="0 0 680 200">
+<defs>
+<lineargradient id="primaryAreaGrad" x1="0" x2="0" y1="0" y2="1">
+<stop offset="0%" stop-color="#24583e" stop-opacity="0.28"></stop>
+<stop offset="70%" stop-color="#24583e" stop-opacity="0.05"></stop>
+<stop offset="100%" stop-color="#24583e" stop-opacity="0.0"></stop>
+</lineargradient>
+<lineargradient id="retailAreaGrad" x1="0" x2="0" y1="0" y2="1">
+<stop offset="0%" stop-color="#9cd3b1" stop-opacity="0.32"></stop>
+<stop offset="100%" stop-color="#9cd3b1" stop-opacity="0.0"></stop>
+</lineargradient>
+</defs>
+<!-- Horizontal Grid Lines -->
+<line stroke="#f3f4ef" stroke-dasharray="3 3" stroke-width="1" x1="30" x2="670" y1="20" y2="20"></line>
+<line stroke="#f3f4ef" stroke-dasharray="3 3" stroke-width="1" x1="30" x2="670" y1="70" y2="70"></line>
+<line stroke="#f3f4ef" stroke-dasharray="3 3" stroke-width="1" x1="30" x2="670" y1="120" y2="120"></line>
+<line stroke="#f3f4ef" stroke-width="1" x1="30" x2="670" y1="170" y2="170"></line>
+<!-- Retail Value Area & Curve (Upper, Lighter) -->
+<path d="M 40,140 Q 140,110 240,95 T 440,65 T 560,40 T 660,25 L 660,170 L 40,170 Z" fill="url(#retailAreaGrad)"></path>
+<path d="M 40,140 Q 140,110 240,95 T 440,65 T 560,40 T 660,25" fill="none" stroke="#9cd3b1" stroke-linecap="round" stroke-width="2"></path>
+<!-- Inventory Cost Area & Curve (Lower, Forest Green) -->
+<path d="M 40,160 Q 140,135 240,120 T 440,95 T 560,78 T 660,62 L 660,170 L 40,170 Z" fill="url(#primaryAreaGrad)"></path>
+<path d="M 40,160 Q 140,135 240,120 T 440,95 T 560,78 T 660,62" fill="none" stroke="#24583e" stroke-linecap="round" stroke-width="2.5"></path>
+<!-- Active Marker on Last Data Point (October) -->
+<circle cx="660" cy="62" fill="#24583e" r="5" stroke="#ffffff" stroke-width="2"></circle>
+<circle cx="660" cy="25" fill="#9cd3b1" r="4" stroke="#ffffff" stroke-width="2"></circle>
+<!-- X-Axis Labels -->
+<text fill="#717972" font-family="Inter" font-size="11" text-anchor="middle" x="40" y="192">May</text>
+<text fill="#717972" font-family="Inter" font-size="11" text-anchor="middle" x="164" y="192">Jun</text>
+<text fill="#717972" font-family="Inter" font-size="11" text-anchor="middle" x="288" y="192">Jul</text>
+<text fill="#717972" font-family="Inter" font-size="11" text-anchor="middle" x="412" y="192">Aug</text>
+<text fill="#717972" font-family="Inter" font-size="11" text-anchor="middle" x="536" y="192">Sep</text>
+<text fill="#064028" font-family="Inter" font-size="11" font-weight="600" text-anchor="middle" x="660" y="192">Oct (Current)</text>
+</svg>
+</div>
+<div class="mt-space-md pt-space-sm flex flex-wrap items-center justify-between bg-surface-container-low p-space-sm rounded">
+<div class="flex items-center gap-space-md">
+<div class="flex flex-col">
+<span class="font-label-sm text-label-sm text-outline">Peak Velocity Month</span>
+<span class="font-tabular-sm text-tabular-sm font-semibold text-on-surface">September (+210 Units)</span>
+</div>
+<div class="w-px h-6 bg-surface-variant"></div>
+<div class="flex flex-col">
+<span class="font-label-sm text-label-sm text-outline">Stock Turnover Rate</span>
+<span class="font-tabular-sm text-tabular-sm font-semibold text-on-surface">4.6x per annum</span>
+</div>
+</div>
+<span class="font-body-sm text-body-sm text-secondary">Updated 14 mins ago • Automated GST sync</span>
+</div>
+</div>
+<!-- Recent Products Added & Updated Table Card -->
+<div class="bg-surface-container-lowest rounded-lg shadow-sm overflow-hidden">
+<div class="p-space-lg pb-space-sm flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
+<div>
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-secondary font-semibold">Catalog Journal</span>
+<h2 class="font-headline-md text-headline-md text-on-surface tracking-tight mt-0.5">Recent Products Added & Updated</h2>
+</div>
+<div class="flex items-center gap-space-xs">
+<button class="h-8 px- space-xs px-2.5 rounded bg-surface hover:bg-surface-container text-on-surface font-label-md text-label-md transition-colors flex items-center gap-1 border border-surface-variant" type="button">
+<span class="material-symbols-outlined text-[1rem]">download</span>
+<span>Export CSV</span>
+</button>
+<a class="h-8 px-space-sm rounded bg-surface-container hover:bg-surface-container-high text-primary font-label-md text-label-md transition-colors flex items-center gap-1" href="#">
+<span>View All 248 Products</span>
+<span class="material-symbols-outlined text-[0.875rem]">arrow_forward</span>
+</a>
+</div>
+</div>
+<!-- Tabular Table -->
+<div class="w-full overflow-x-auto">
+<table class="w-full text-left border-collapse">
+<thead>
+<tr class="bg-surface-container-low text-secondary font-label-sm text-label-sm uppercase tracking-wider">
+<th class="py-2.5 pl-space-lg pr-space-sm font-medium">Product Name & SKU</th>
+<th class="py-2.5 px-space-sm font-medium">Category</th>
+<th class="py-2.5 px-space-sm text-right font-medium">Stock Qty</th>
+<th class="py-2.5 px-space-sm text-right font-medium">Price</th>
+<th class="py-2.5 px-space-sm font-medium">Last Updated</th>
+<th class="py-2.5 pr-space-lg pl-space-sm font-medium text-center">Status</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-surface-container-high">
+<!-- Row 1: Marble Buddha -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3 pl-space-lg pr-space-sm">
+<div class="flex items-center gap-space-sm">
+<div class="w-9 h-9 rounded bg-surface-container-high flex items-center justify-center shrink-0 overflow-hidden">
+<img class="w-full h-full object-cover" data-alt="Close up photograph of a handcrafted serene white marble Buddha showpiece on a minimalist dark walnut display pedestal, soft ambient studio lighting with warm accents." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBYHkpoTZ_RSXB9UCovJKA1VIIlMPdSppmXVKeg46LQ4tZeHUl1Q95_P35bwg-sxCBaX9v3uo1Kpo-C2gBG9SSLEfILeFuCtxYgiBjTU9cRium-cWdNhUiQe8r_Ux1lxuROx0U11eQ_lNuaNUMmXpfW6p3cPmrYkPMdrHToJkVj0UBODqV4U6z7y8dP4P8NKCicOx776VW9YDGp73jY1d_InT-dEQy-7ux_h-aCvNnD"/>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-md text-body-md font-semibold text-on-surface truncate group-hover:text-primary transition-colors">Marble Buddha Showpiece</span>
+<span class="font-label-sm text-label-sm text-outline tabular-nums">SKU: SHW-MBL-089</span>
+</div>
+</div>
+</td>
+<td class="py-3 px-space-sm">
+<span class="px-2 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Showpieces</span>
+</td>
+<td class="py-3 px-space-sm text-right font-tabular-md text-tabular-md font-semibold text-on-surface">34 pcs</td>
+<td class="py-3 px-space-sm text-right font-tabular-md text-tabular-md text-on-surface">₹1,850</td>
+<td class="py-3 px-space-sm font-body-sm text-body-sm text-secondary">2h ago</td>
+<td class="py-3 pr-space-lg pl-space-sm text-center">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-primary-fixed text-on-primary-fixed-variant font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+                      In Stock
+                    </span>
+</td>
+</tr>
+<!-- Row 2: Golden Decorative Elephant -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3 pl-space-lg pr-space-sm">
+<div class="flex items-center gap-space-sm">
+<div class="w-9 h-9 rounded bg-surface-container-high flex items-center justify-center shrink-0 overflow-hidden">
+<img class="w-full h-full object-cover" data-alt="Traditional Indian brass and golden embossed decorative royal elephant statue with floral ceremonial engravings, shot on neutral stone backdrop with golden reflections." src="https://lh3.googleusercontent.com/aida-public/AB6AXuA7VCT-1k1d_k_VWtIk80oDjk9n-Pchq13wcUIFw9iUUW0FslKlolV4MaYkkPKs8QZ7jM52VeXJb9Ytnyw6P4WOjrUpC8oHhDTxUVEDbBm_-1QFbx9q8VVgomyMypQGrNFbfeS9h8dHi-qz1SbCZiRUi8wNmwRX61CdQ3u1alXT8j2QTa0xF-Zn9rgiEBeGrENxiqDlb3eBEmRL27VQtuG-dgRLFR41RkByaO7_xqOA"/>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-md text-body-md font-semibold text-on-surface truncate group-hover:text-primary transition-colors">Golden Decorative Elephant</span>
+<span class="font-label-sm text-label-sm text-outline tabular-nums">SKU: SHW-GLD-112</span>
+</div>
+</div>
+</td>
+<td class="py-3 px-space-sm">
+<span class="px-2 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Showpieces</span>
+</td>
+<td class="py-3 px-space-sm text-right font-tabular-md text-tabular-md font-semibold text-on-surface">18 pcs</td>
+<td class="py-3 px-space-sm text-right font-tabular-md text-tabular-md text-on-surface">₹2,400</td>
+<td class="py-3 px-space-sm font-body-sm text-body-sm text-secondary">5h ago</td>
+<td class="py-3 pr-space-lg pl-space-sm text-center">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-primary-fixed text-on-primary-fixed-variant font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+                      In Stock
+                    </span>
+</td>
+</tr>
+<!-- Row 3: Ceramic Aroma Diffuser -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3 pl-space-lg pr-space-sm">
+<div class="flex items-center gap-space-sm">
+<div class="w-9 h-9 rounded bg-surface-container-high flex items-center justify-center shrink-0 overflow-hidden">
+<img class="w-full h-full object-cover" data-alt="Modern matte off-white ceramic ultrasonic aroma essential oil diffuser releasing delicate gentle steam mist, botanical dry eucalyptus stems nearby, serene boutique atmosphere." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB3DCCFS5lsdaTuvknVDgBtnHuukTxpGLuHyd__l9ldSfzH8D_hwhLRDve1Uky86Q3V8LBjAiLO7fvYuIMmY2lvMusmn0aNTy_WI5filC4a4JJTnXJ38J4FFa1AkPzcIGCmAwvJI6tMfidXtshzKlHz3_8DfxVBW0HUSuQdF5V33of7lNtUBBsAMNc_ZTdvTq1QUFKru8Ox4C-rva2aUeVHkGQEciddI7uGZL1C9u65"/>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-md text-body-md font-semibold text-on-surface truncate group-hover:text-primary transition-colors">Ceramic Aroma Diffuser</span>
+<span class="font-label-sm text-label-sm text-outline tabular-nums">SKU: ARM-DIF-043</span>
+</div>
+</div>
+</td>
+<td class="py-3 px-space-sm">
+<span class="px-2 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Aroma & Fragrance</span>
+</td>
+<td class="py-3 px-space-sm text-right font-tabular-md text-tabular-md font-semibold text-tertiary">6 pcs</td>
+<td class="py-3 px-space-sm text-right font-tabular-md text-tabular-md text-on-surface">₹899</td>
+<td class="py-3 px-space-sm font-body-sm text-body-sm text-secondary">Yesterday</td>
+<td class="py-3 pr-space-lg pl-space-sm text-center">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-tertiary-fixed text-on-tertiary-fixed-variant font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+                      Low Stock
+                    </span>
+</td>
+</tr>
+<!-- Row 4: Hand-carved Wooden Temple Lamp -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3 pl-space-lg pr-space-sm">
+<div class="flex items-center gap-space-sm">
+<div class="w-9 h-9 rounded bg-surface-container-high flex items-center justify-center shrink-0 overflow-hidden">
+<div class="w-full h-full bg-surface-container flex items-center justify-center text-primary-container font-semibold">
+<span class="material-symbols-outlined text-[1.25rem]">light</span>
+</div>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-md text-body-md font-semibold text-on-surface truncate group-hover:text-primary transition-colors">Hand-carved Wooden Temple Lamp</span>
+<span class="font-label-sm text-label-sm text-outline tabular-nums">SKU: LMP-WOD-014</span>
+</div>
+</div>
+</td>
+<td class="py-3 px-space-sm">
+<span class="px-2 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Lamps & Lighting</span>
+</td>
+<td class="py-3 px-space-sm text-right font-tabular-md text-tabular-md font-semibold text-tertiary">2 pcs</td>
+<td class="py-3 px-space-sm text-right font-tabular-md text-tabular-md text-on-surface">₹3,200</td>
+<td class="py-3 px-space-sm font-body-sm text-body-sm text-secondary">Oct 22</td>
+<td class="py-3 pr-space-lg pl-space-sm text-center">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-tertiary-fixed text-on-tertiary-fixed-variant font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+                      Low Stock
+                    </span>
+</td>
+</tr>
+<!-- Row 5: Brass Lotus Candle Holder -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3 pl-space-lg pr-space-sm">
+<div class="flex items-center gap-space-sm">
+<div class="w-9 h-9 rounded bg-surface-container-high flex items-center justify-center shrink-0 overflow-hidden">
+<div class="w-full h-full bg-error-container flex items-center justify-center text-error font-semibold">
+<span class="material-symbols-outlined text-[1.25rem]">priority_high</span>
+</div>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-md text-body-md font-semibold text-on-surface truncate group-hover:text-primary transition-colors">Brass Lotus Candle Holder</span>
+<span class="font-label-sm text-label-sm text-outline tabular-nums">SKU: GFT-BRS-072</span>
+</div>
+</div>
+</td>
+<td class="py-3 px-space-sm">
+<span class="px-2 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Gifts & Décor</span>
+</td>
+<td class="py-3 px-space-sm text-right font-tabular-md text-tabular-md font-semibold text-error">0 pcs</td>
+<td class="py-3 px-space-sm text-right font-tabular-md text-tabular-md text-on-surface">₹650</td>
+<td class="py-3 px-space-sm font-body-sm text-body-sm text-secondary">Oct 20</td>
+<td class="py-3 pr-space-lg pl-space-sm text-center">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-error-container text-on-error-container font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-error"></span>
+                      Out of Stock
+                    </span>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="p-space-md border-t border-surface-container-high flex items-center justify-between">
+<span class="font-body-sm text-body-sm text-secondary">Showing 5 of 248 products</span>
+<div class="flex items-center gap-space-xs">
+<button class="px-2.5 py-1 rounded bg-surface text-secondary hover:text-on-surface font-label-sm text-label-sm disabled:opacity-40" disabled="" type="button">Previous</button>
+<button class="px-2.5 py-1 rounded bg-surface-container-high text-on-surface font-label-sm text-label-sm hover:bg-surface-variant" type="button">Next</button>
+</div>
+</div>
+</div>
+</div>
+<!-- RIGHT COLUMN: Stock Distribution & Alerts (4 cols) -->
+<div class="lg:col-span-4 flex flex-col gap-space-lg">
+<!-- Stock Status Distribution Donut Card -->
+<div class="bg-surface-container-lowest rounded-lg p-space-lg shadow-sm">
+<div class="flex items-center justify-between pb-space-sm">
+<div>
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-secondary font-semibold">Health Balance</span>
+<h3 class="font-headline-md text-headline-md text-on-surface tracking-tight mt-0.5">Stock Status</h3>
+</div>
+<span class="px-2 py-0.5 rounded bg-surface-container-high font-tabular-sm text-tabular-sm text-on-surface font-semibold">248 Items</span>
+</div>
+<!-- Donut SVG Illustration -->
+<div class="flex items-center justify-center my-space-md relative">
+<svg class="w-44 h-44 -rotate-90 transform" viewbox="0 0 120 120">
+<!-- Background Circle -->
+<circle cx="60" cy="60" fill="none" r="48" stroke="#f3f4ef" stroke-width="12"></circle>
+<!-- In Stock Segment (87% = 262.3 of 301.6 circumf) -->
+<circle cx="60" cy="60" fill="none" r="48" stroke="#24583e" stroke-dasharray="262.4 301.6" stroke-dashoffset="0" stroke-linecap="round" stroke-width="12"></circle>
+<!-- Out of Stock Segment (8% = 24.1) -->
+<circle cx="60" cy="60" fill="none" r="48" stroke="#ba1a1a" stroke-dasharray="24.1 301.6" stroke-dashoffset="-265" stroke-linecap="round" stroke-width="12"></circle>
+<!-- Low Stock Segment (5% = 15.1) -->
+<circle cx="60" cy="60" fill="none" r="48" stroke="#724400" stroke-dasharray="15.1 301.6" stroke-dashoffset="-290" stroke-linecap="round" stroke-width="12"></circle>
+</svg>
+<div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+<span class="font-headline-lg text-headline-lg font-semibold text-on-surface">87%</span>
+<span class="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Optimal</span>
+</div>
+</div>
+<!-- Distribution Breakdown Legend Rows -->
+<div class="flex flex-col gap-space-xs pt-space-xs">
+<div class="flex items-center justify-between p-space-xs rounded hover:bg-surface-container-low transition-colors">
+<div class="flex items-center gap-space-sm">
+<span class="w-3 h-3 rounded-full bg-primary-container shrink-0"></span>
+<span class="font-body-sm text-body-sm text-on-surface">In Stock</span>
+</div>
+<div class="flex items-center gap-space-sm font-tabular-sm text-tabular-sm">
+<span class="font-semibold text-on-surface">216 items</span>
+<span class="text-secondary w-8 text-right">87%</span>
+</div>
+</div>
+<div class="flex items-center justify-between p-space-xs rounded hover:bg-surface-container-low transition-colors">
+<div class="flex items-center gap-space-sm">
+<span class="w-3 h-3 rounded-full bg-tertiary-container shrink-0"></span>
+<span class="font-body-sm text-body-sm text-on-surface">Low Stock Alert</span>
+</div>
+<div class="flex items-center gap-space-sm font-tabular-sm text-tabular-sm">
+<span class="font-semibold text-tertiary">12 items</span>
+<span class="text-secondary w-8 text-right">5%</span>
+</div>
+</div>
+<div class="flex items-center justify-between p-space-xs rounded hover:bg-surface-container-low transition-colors">
+<div class="flex items-center gap-space-sm">
+<span class="w-3 h-3 rounded-full bg-error shrink-0"></span>
+<span class="font-body-sm text-body-sm text-on-surface">Depleted / OOS</span>
+</div>
+<div class="flex items-center gap-space-sm font-tabular-sm text-tabular-sm">
+<span class="font-semibold text-error">20 items</span>
+<span class="text-secondary w-8 text-right">8%</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Low Stock Urgent Alerts Panel -->
+<div class="bg-surface-container-lowest rounded-lg p-space-lg shadow-sm">
+<div class="flex items-center justify-between pb-space-sm">
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-[1.125rem] text-error">warning</span>
+<h3 class="font-headline-md text-headline-md text-on-surface tracking-tight">Restock Urgency</h3>
+</div>
+<a class="font-label-sm text-label-sm text-primary hover:underline font-semibold" href="#">View All 12</a>
+</div>
+<div class="flex flex-col gap-space-sm mt-space-sm">
+<!-- Alert Item 1: Brass Lotus Candle Holder -->
+<div class="p-space-sm rounded bg-surface-container-low flex items-center justify-between gap-space-sm">
+<div class="flex items-center gap-space-sm min-w-0">
+<div class="w-8 h-8 rounded bg-error-container text-on-error-container flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[1rem]">cancel</span>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface truncate">Brass Lotus Candle Holder</span>
+<span class="font-tabular-sm text-tabular-sm text-error font-medium">0 left • min thresh: 15</span>
+</div>
+</div>
+<button class="px-2.5 py-1 rounded bg-error text-on-error font-label-sm text-label-sm shrink-0 hover:bg-opacity-90 transition-opacity" type="button">
+                Restock
+              </button>
+</div>
+<!-- Alert Item 2: Hand-carved Wooden Lamp -->
+<div class="p-space-sm rounded bg-surface-container-low flex items-center justify-between gap-space-sm">
+<div class="flex items-center gap-space-sm min-w-0">
+<div class="w-8 h-8 rounded bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[1rem]">warning</span>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface truncate">Hand-carved Wooden Lamp</span>
+<span class="font-tabular-sm text-tabular-sm text-tertiary font-medium">2 left • min thresh: 10</span>
+</div>
+</div>
+<button class="px-2.5 py-1 rounded bg-surface-container-high text-on-surface hover:bg-surface-variant font-label-sm text-label-sm shrink-0 transition-colors" type="button">
+                Order
+              </button>
+</div>
+<!-- Alert Item 3: Himalayan Salt Aroma Lamp -->
+<div class="p-space-sm rounded bg-surface-container-low flex items-center justify-between gap-space-sm">
+<div class="flex items-center gap-space-sm min-w-0">
+<div class="w-8 h-8 rounded bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[1rem]">air</span>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface truncate">Himalayan Salt Aroma Lamp</span>
+<span class="font-tabular-sm text-tabular-sm text-tertiary font-medium">3 left • min thresh: 12</span>
+</div>
+</div>
+<button class="px-2.5 py-1 rounded bg-surface-container-high text-on-surface hover:bg-surface-variant font-label-sm text-label-sm shrink-0 transition-colors" type="button">
+                Order
+              </button>
+</div>
+<!-- Alert Item 4: Sandalwood Incense Gift Set -->
+<div class="p-space-sm rounded bg-surface-container-low flex items-center justify-between gap-space-sm">
+<div class="flex items-center gap-space-sm min-w-0">
+<div class="w-8 h-8 rounded bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[1rem]">spa</span>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface truncate">Sandalwood Incense Set</span>
+<span class="font-tabular-sm text-tabular-sm text-tertiary font-medium">4 left • min thresh: 20</span>
+</div>
+</div>
+<button class="px-2.5 py-1 rounded bg-surface-container-high text-on-surface hover:bg-surface-variant font-label-sm text-label-sm shrink-0 transition-colors" type="button">
+                Order
+              </button>
+</div>
+</div>
+</div>
+<!-- Quick Category Snapshot Pill Cards -->
+<div class="bg-surface-container-lowest rounded-lg p-space-lg shadow-sm">
+<div class="flex items-center justify-between pb-space-xs">
+<div>
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-secondary font-semibold">Distribution</span>
+<h3 class="font-headline-md text-headline-md text-on-surface tracking-tight mt-0.5">Category Breakdown</h3>
+</div>
+<button class="text-secondary hover:text-on-surface" type="button">
+<span class="material-symbols-outlined text-[1.125rem]">more_horiz</span>
+</button>
+</div>
+<div class="flex flex-wrap gap-space-xs mt-space-md">
+<!-- Pill 1 -->
+<div class="flex items-center justify-between gap-space-sm px-3 py-1.5 rounded-full bg-surface-container-low hover:bg-surface-container transition-colors cursor-pointer">
+<div class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-primary-container"></span>
+<span class="font-body-sm text-body-sm font-medium text-on-surface">Home Décor</span>
+</div>
+<span class="font-tabular-sm text-tabular-sm font-semibold text-secondary">72</span>
+</div>
+<!-- Pill 2 -->
+<div class="flex items-center justify-between gap-space-sm px-3 py-1.5 rounded-full bg-surface-container-low hover:bg-surface-container transition-colors cursor-pointer">
+<div class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-inverse-primary"></span>
+<span class="font-body-sm text-body-sm font-medium text-on-surface">Showpieces</span>
+</div>
+<span class="font-tabular-sm text-tabular-sm font-semibold text-secondary">58</span>
+</div>
+<!-- Pill 3 -->
+<div class="flex items-center justify-between gap-space-sm px-3 py-1.5 rounded-full bg-surface-container-low hover:bg-surface-container transition-colors cursor-pointer">
+<div class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-tertiary"></span>
+<span class="font-body-sm text-body-sm font-medium text-on-surface">Aroma</span>
+</div>
+<span class="font-tabular-sm text-tabular-sm font-semibold text-secondary">44</span>
+</div>
+<!-- Pill 4 -->
+<div class="flex items-center justify-between gap-space-sm px-3 py-1.5 rounded-full bg-surface-container-low hover:bg-surface-container transition-colors cursor-pointer">
+<div class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-tertiary-fixed-dim"></span>
+<span class="font-body-sm text-body-sm font-medium text-on-surface">Lighting</span>
+</div>
+<span class="font-tabular-sm text-tabular-sm font-semibold text-secondary">36</span>
+</div>
+<!-- Pill 5 -->
+<div class="flex items-center justify-between gap-space-sm px-3 py-1.5 rounded-full bg-surface-container-low hover:bg-surface-container transition-colors cursor-pointer">
+<div class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-surface-tint"></span>
+<span class="font-body-sm text-body-sm font-medium text-on-surface">Gifts</span>
+</div>
+<span class="font-tabular-sm text-tabular-sm font-semibold text-secondary">38</span>
+</div>
+</div>
+<!-- Bottom Micro Storage Bar -->
+<div class="mt-space-md pt-space-sm border-t border-surface-container-high">
+<div class="flex items-center justify-between text-body-sm font-body-sm text-secondary mb-1.5">
+<span>Shelf Space Utilized</span>
+<span class="font-tabular-sm text-tabular-sm font-semibold text-on-surface">78.4%</span>
+</div>
+<div class="w-full h-1.5 bg-surface-container-high rounded-full overflow-hidden flex">
+<div class="h-full bg-primary-container" style="width: 55%"></div>
+<div class="h-full bg-inverse-primary" style="width: 23%"></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<!-- Contextual Quick Restock Interaction Script -->
+<script>
+    (function initDashboardMicroActions() {
+      // Hover feedback tooltip simulation for the SVG area chart
+      const chartTooltip = document.getElementById('chartTooltip');
+      if (chartTooltip) {
+        chartTooltip.style.opacity = '1';
+      }
+
+      // Quick restock button visual interaction feedback
+      const buttons = document.querySelectorAll('button');
+      buttons.forEach(btn => {
+        btn.addEventListener('click', function(e) {
+          if (this.innerText.includes('Restock') || this.innerText.includes('Order')) {
+            const originalText = this.innerText;
+            this.innerText = 'Queued ✓';
+            this.classList.add('bg-primary', 'text-on-primary');
+            setTimeout(() => {
+              this.innerText = originalText;
+              this.classList.remove('bg-primary', 'text-on-primary');
+            }, 1800);
+          }
+        });
+      });
+    })();
+  </script>
+</div></main></div></body></html>
