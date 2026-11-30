@@ -1,0 +1,119 @@
+const mongoose = require('mongoose');
+
+/**
+ * Product Schema — Core inventory item record for retail gift & décor shop
+ */
+const productSchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      required: [true, 'Product name is required'],
+      trim: true,
+      minlength: [2, 'Product name must be at least 2 characters long'],
+      maxlength: [120, 'Product name cannot exceed 120 characters'],
+      index: true,
+    },
+    category: {
+      type: String,
+      required: [true, 'Product category is required'],
+      trim: true,
+      index: true,
+    },
+    sku: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: null,
+    },
+    quantity: {
+      type: Number,
+      required: [true, 'Product quantity is required'],
+      default: 0,
+      min: [0, 'Quantity cannot be negative'],
+      validate: {
+        validator: Number.isInteger,
+        message: 'Quantity must be an integer count',
+      },
+      index: true,
+    },
+    costPrice: {
+      type: Number,
+      required: [true, 'Cost price is required'],
+      min: [0, 'Cost price cannot be negative'],
+    },
+    sellingPrice: {
+      type: Number,
+      required: [true, 'Selling price is required'],
+      min: [0, 'Selling price cannot be negative'],
+    },
+    lowStockThreshold: {
+      type: Number,
+      default: 5,
+      min: [1, 'Low stock threshold must be at least 1 unit'],
+      validate: {
+        validator: Number.isInteger,
+        message: 'Low stock threshold must be an integer',
+      },
+    },
+    description: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [2000, 'Description cannot exceed 2000 characters'],
+    },
+    imageUrl: {
+      type: String,
+      default: null,
+    },
+    imagePublicId: {
+      type: String,
+      default: null,
+    },
+  },
+  {
+    timestamps: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
+  }
+);
+
+// Virtual: Dynamic Stock Status Indicator
+productSchema.virtual('stockStatus').get(function () {
+  if (this.quantity === 0) {
+    return 'out-of-stock';
+  }
+  if (this.quantity <= this.lowStockThreshold) {
+    return 'low-stock';
+  }
+  return 'in-stock';
+});
+
+// Virtual: Inventory Holding Valuations
+productSchema.virtual('inventoryCostValue').get(function () {
+  return this.quantity * this.costPrice;
+});
+
+productSchema.virtual('estimatedSellingValue').get(function () {
+  return this.quantity * this.sellingPrice;
+});
+
+productSchema.virtual('potentialGrossMargin').get(function () {
+  return (this.quantity * this.sellingPrice) - (this.quantity * this.costPrice);
+});
+
+// Performance Indexing Strategy
+// 1. Text search index across product name and SKU
+productSchema.index({ name: 'text', sku: 'text' });
+
+// 2. Compound index for category and stock quantity queries
+productSchema.index({ category: 1, quantity: 1 });
+
+// 3. Sparse unique index for optional SKU field
+productSchema.index({ sku: 1 }, { unique: true, sparse: true });
+
+// 4. Chronological indexing for recently added products
+productSchema.index({ createdAt: -1 });
+
+const Product = mongoose.model('Product', productSchema);
+
+module.exports = Product;
