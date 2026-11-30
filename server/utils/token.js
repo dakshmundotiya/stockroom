@@ -3,18 +3,45 @@ const jwt = require('jsonwebtoken');
 const COOKIE_NAME = process.env.COOKIE_NAME || 'stockroom_token';
 
 /**
+ * Convert expiration time string (e.g. '7d', '24h', '60m', '3600s') or number to milliseconds
+ * @param {string|number} expiresIn
+ * @returns {number} Milliseconds
+ */
+const parseExpiresInToMs = (expiresIn = '7d') => {
+  if (typeof expiresIn === 'number') {
+    return expiresIn > 0 ? expiresIn : 7 * 24 * 60 * 60 * 1000;
+  }
+  const str = String(expiresIn).trim();
+  const match = str.match(/^(\d+)([smhdwy]?)$/i);
+  if (!match) return 7 * 24 * 60 * 60 * 1000;
+
+  const num = parseInt(match[1], 10);
+  const unit = match[2].toLowerCase();
+  switch (unit) {
+    case 's': return num * 1000;
+    case 'm': return num * 60 * 1000;
+    case 'h': return num * 60 * 60 * 1000;
+    case 'd': return num * 24 * 60 * 60 * 1000;
+    case 'w': return num * 7 * 24 * 60 * 60 * 1000;
+    case 'y': return num * 365 * 24 * 60 * 60 * 1000;
+    default: return num * 1000;
+  }
+};
+
+/**
  * Get standard HTTP-only cookie configuration
  */
 const getCookieOptions = () => {
   const isProduction = process.env.NODE_ENV === 'production';
   const cookieSecure = process.env.COOKIE_SECURE === 'true' || isProduction;
   const cookieSameSite = process.env.COOKIE_SAME_SITE || 'lax';
+  const maxAge = parseExpiresInToMs(process.env.JWT_EXPIRES_IN || '7d');
 
   return {
     httpOnly: true,
     secure: cookieSecure,
     sameSite: cookieSameSite,
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days in milliseconds
+    maxAge,
     path: '/',
   };
 };
@@ -45,9 +72,15 @@ const setAuthCookie = (res, token) => {
  * @param {Object} res - Express response object
  */
 const clearAuthCookie = (res) => {
+  const isProduction = process.env.NODE_ENV === 'production';
+  const cookieSecure = process.env.COOKIE_SECURE === 'true' || isProduction;
+  const cookieSameSite = process.env.COOKIE_SAME_SITE || 'lax';
+
   res.clearCookie(COOKIE_NAME, {
-    ...getCookieOptions(),
-    maxAge: 0,
+    httpOnly: true,
+    secure: cookieSecure,
+    sameSite: cookieSameSite,
+    path: '/',
   });
 };
 
@@ -63,6 +96,7 @@ const verifyToken = (token) => {
 
 module.exports = {
   COOKIE_NAME,
+  parseExpiresInToMs,
   generateToken,
   setAuthCookie,
   clearAuthCookie,

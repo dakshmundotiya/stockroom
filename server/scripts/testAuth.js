@@ -9,7 +9,7 @@ process.env.JWT_EXPIRES_IN = '1h';
 process.env.COOKIE_NAME = 'stockroom_token';
 
 const app = require('../app');
-const { generateToken, verifyToken, COOKIE_NAME } = require('../utils/token');
+const { generateToken, verifyToken, parseExpiresInToMs, getCookieOptions, COOKIE_NAME } = require('../utils/token');
 
 console.log('=== Running Phase 6 Authentication Test Suite ===\n');
 
@@ -88,6 +88,11 @@ async function runAuthTests() {
     const decoded = verifyToken(token);
     assert(decoded.userId === 'user-12345' && decoded.email === 'owner@stockroom.com', 'verifyToken correctly decodes payload');
 
+    // Audit verification: Expiration parser and cookie maxAge consistency
+    assert(parseExpiresInToMs('7d') === 7 * 24 * 60 * 60 * 1000, 'parseExpiresInToMs converts 7d to 604,800,000ms');
+    assert(parseExpiresInToMs('1h') === 3600 * 1000, 'parseExpiresInToMs converts 1h to 3,600,000ms');
+    assert(getCookieOptions().maxAge === parseExpiresInToMs(process.env.JWT_EXPIRES_IN), 'Cookie maxAge strictly matches JWT_EXPIRES_IN');
+
     // -------------------------------------------------------------
     // Test Group 2: Public Registration Absence (Strict Security Rule)
     // -------------------------------------------------------------
@@ -139,6 +144,8 @@ async function runAuthTests() {
       },
     });
     assert(invalidTokenRes.statusCode === 401 && invalidTokenRes.data.error === 'JsonWebTokenError', 'Corrupted token signature returns 401 JsonWebTokenError');
+    const invalidCleared = invalidTokenRes.headers['set-cookie'] && invalidTokenRes.headers['set-cookie'].some((c) => c.includes(`${COOKIE_NAME}=;`) || c.includes('Expires=Thu, 01 Jan 1970'));
+    assert(invalidCleared, 'Corrupted token triggers Set-Cookie header to clear invalid cookie from browser');
 
     // Expired token test
     const expiredToken = jwt.sign(testPayload, process.env.JWT_SECRET, { expiresIn: '-1s' });
@@ -150,6 +157,8 @@ async function runAuthTests() {
       },
     });
     assert(expiredRes.statusCode === 401 && expiredRes.data.error === 'TokenExpiredError', 'Expired token returns 401 TokenExpiredError');
+    const expiredCleared = expiredRes.headers['set-cookie'] && expiredRes.headers['set-cookie'].some((c) => c.includes(`${COOKIE_NAME}=;`) || c.includes('Expires=Thu, 01 Jan 1970'));
+    assert(expiredCleared, 'Expired token triggers Set-Cookie header to clear expired cookie from browser');
 
     // -------------------------------------------------------------
     // Test Group 6: Protected Route with Valid Cookie

@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { verifyToken, COOKIE_NAME } = require('../utils/token');
+const { verifyToken, clearAuthCookie, COOKIE_NAME } = require('../utils/token');
 const { User } = require('../models');
 
 /**
@@ -9,13 +9,14 @@ const { User } = require('../models');
  */
 const requireAuth = async (req, res, next) => {
   let token = null;
+  const hasCookie = Boolean(req.cookies && req.cookies[COOKIE_NAME]);
 
   // 1. Primary: Extract from HTTP-only cookie
-  if (req.cookies && req.cookies[COOKIE_NAME]) {
+  if (hasCookie) {
     token = req.cookies[COOKIE_NAME];
   }
 
-  // 2. Secondary: Bearer authorization header fallback (API testing)
+  // 2. Secondary: Bearer authorization header fallback (API testing / non-browser clients)
   if (!token && req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
     token = req.headers.authorization.split(' ')[1];
   }
@@ -33,6 +34,7 @@ const requireAuth = async (req, res, next) => {
     const decoded = verifyToken(token);
 
     if (!decoded || !decoded.userId) {
+      if (hasCookie) clearAuthCookie(res);
       return res.status(401).json({
         success: false,
         error: 'InvalidToken',
@@ -44,6 +46,7 @@ const requireAuth = async (req, res, next) => {
     if (mongoose.connection.readyState === 1) {
       const user = await User.findById(decoded.userId).select('-passwordHash');
       if (!user) {
+        if (hasCookie) clearAuthCookie(res);
         return res.status(401).json({
           success: false,
           error: 'UserNotFound',
@@ -63,6 +66,11 @@ const requireAuth = async (req, res, next) => {
 
     next();
   } catch (error) {
+    // Clear invalid or expired session cookie to keep client state clean
+    if (hasCookie) {
+      clearAuthCookie(res);
+    }
+
     if (error.name === 'TokenExpiredError') {
       return res.status(401).json({
         success: false,

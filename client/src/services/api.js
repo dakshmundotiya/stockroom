@@ -12,4 +12,19 @@ export const api = axios.create({
   },
 });
 
+// Response interceptor to catch unexpected 401s (e.g. session expired mid-session)
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response && error.response.status === 401) {
+      const url = error.config?.url || '';
+      const isAuthEndpoint = url.includes('/auth/login') || url.includes('/auth/me');
+      if (!isAuthEndpoint && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('stockroom:session-expired'));
+      }
+    }
+    return Promise.reject(error);
+  }
+);
+
 export default api;

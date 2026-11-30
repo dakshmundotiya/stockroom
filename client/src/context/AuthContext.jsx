@@ -34,6 +34,19 @@ export const AuthProvider = ({ children }) => {
     checkAuth();
   }, [checkAuth]);
 
+  // Listen for global session expiration events (from API interceptor)
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      setUser(null);
+      setIsAuthenticated(false);
+    };
+
+    window.addEventListener('stockroom:session-expired', handleSessionExpired);
+    return () => {
+      window.removeEventListener('stockroom:session-expired', handleSessionExpired);
+    };
+  }, []);
+
   /**
    * Sign in with credentials
    */
