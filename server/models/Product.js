@@ -23,7 +23,9 @@ const productSchema = new mongoose.Schema(
       type: String,
       trim: true,
       uppercase: true,
-      default: null,
+      // Convert empty strings or whitespace to undefined so MongoDB sparse index skips them
+      set: (val) => (val && typeof val === 'string' && val.trim() !== '' ? val.trim().toUpperCase() : undefined),
+      default: undefined,
     },
     quantity: {
       type: Number,
@@ -77,6 +79,14 @@ const productSchema = new mongoose.Schema(
   }
 );
 
+// Virtual Relationship: Connect to Category collection by category name
+productSchema.virtual('categoryDetails', {
+  ref: 'Category',
+  localField: 'category',
+  foreignField: 'name',
+  justOne: true,
+});
+
 // Virtual: Dynamic Stock Status Indicator
 productSchema.virtual('stockStatus').get(function () {
   if (this.quantity === 0) {
@@ -108,7 +118,7 @@ productSchema.index({ name: 'text', sku: 'text' });
 // 2. Compound index for category and stock quantity queries
 productSchema.index({ category: 1, quantity: 1 });
 
-// 3. Sparse unique index for optional SKU field
+// 3. Sparse unique index for optional SKU field (skips undefined / omitted SKUs)
 productSchema.index({ sku: 1 }, { unique: true, sparse: true });
 
 // 4. Chronological indexing for recently added products

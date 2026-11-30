@@ -30,8 +30,7 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-// Optimize query for email lookups
-userSchema.index({ email: 1 });
+// Email unique index is declared on the field definition (email: { unique: true })
 
 const User = mongoose.model('User', userSchema);
 

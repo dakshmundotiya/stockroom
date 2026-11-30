@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 /**
  * StockTransaction Schema — Immutable audit log of all quantity changes
+ * Validates mathematical consistency across add, remove, and manual adjustments
  */
 const stockTransactionSchema = new mongoose.Schema(
   {
@@ -14,10 +15,28 @@ const stockTransactionSchema = new mongoose.Schema(
     changeAmount: {
       type: Number,
       required: [true, 'Stock change amount is required'],
-      validate: {
-        validator: Number.isInteger,
-        message: 'Change amount must be an integer count',
-      },
+      validate: [
+        {
+          validator: Number.isInteger,
+          message: 'Change amount must be an integer count',
+        },
+        {
+          validator: function (val) {
+            if (this.transactionType === 'STOCK_ADDED') return val > 0;
+            if (this.transactionType === 'STOCK_REMOVED') return val < 0;
+            return true;
+          },
+          message: function () {
+            if (this.transactionType === 'STOCK_ADDED') {
+              return 'STOCK_ADDED transaction must have a positive changeAmount';
+            }
+            if (this.transactionType === 'STOCK_REMOVED') {
+              return 'STOCK_REMOVED transaction must have a negative changeAmount';
+            }
+            return 'Invalid changeAmount for transaction type';
+          },
+        },
+      ],
     },
     previousQuantity: {
       type: Number,
@@ -32,10 +51,23 @@ const stockTransactionSchema = new mongoose.Schema(
       type: Number,
       required: [true, 'New quantity is required'],
       min: [0, 'New quantity cannot be negative'],
-      validate: {
-        validator: Number.isInteger,
-        message: 'New quantity must be an integer',
-      },
+      validate: [
+        {
+          validator: Number.isInteger,
+          message: 'New quantity must be an integer',
+        },
+        {
+          validator: function (val) {
+            if (typeof this.changeAmount === 'number' && typeof this.previousQuantity === 'number') {
+              return this.previousQuantity + this.changeAmount === val;
+            }
+            return true;
+          },
+          message: function () {
+            return `Inconsistent quantity calculation: previousQuantity (${this.previousQuantity}) + changeAmount (${this.changeAmount}) must equal newQuantity (${this.newQuantity})`;
+          },
+        },
+      ],
     },
     transactionType: {
       type: String,
@@ -57,6 +89,13 @@ const stockTransactionSchema = new mongoose.Schema(
     timestamps: { createdAt: true, updatedAt: false },
   }
 );
+
+// Normalize sign for STOCK_REMOVED if caller provided positive change magnitude (e.g. removed 5 units)
+stockTransactionSchema.pre('validate', function () {
+  if (this.transactionType === 'STOCK_REMOVED' && typeof this.changeAmount === 'number' && this.changeAmount > 0) {
+    this.changeAmount = -this.changeAmount;
+  }
+});
 
 // Optimize retrieval of chronological product audit history
 stockTransactionSchema.index({ productId: 1, createdAt: -1 });
