@@ -9,6 +9,25 @@ const escapeRegex = (string) => {
 };
 
 /**
+ * Detect whether an error specifically indicates lack of replica set / transaction support
+ */
+const isTransactionsUnsupportedError = (err) => {
+  if (!err) return false;
+  const msg = (err.message || '').toLowerCase();
+  const name = err.name || '';
+  return (
+    msg.includes('transaction numbers are only allowed on a replica set member or mongos') ||
+    msg.includes('replica set') ||
+    msg.includes('transactions are not supported') ||
+    msg.includes('no replica set') ||
+    msg.includes('must be connected to a replica set') ||
+    name === 'MongoNotConnectedError' ||
+    err.code === 20 ||
+    err.codeName === 'IllegalOperation'
+  );
+};
+
+/**
  * GET /api/categories
  * Returns all merchandise categories with live product count
  */
@@ -174,10 +193,21 @@ const createCategory = async (req, res, next) => {
       });
     }
 
-    // Check case-insensitive duplicate
-    const existing = await Category.findOne({
-      name: { $regex: new RegExp(`^${escapeRegex(trimmedName)}$`, 'i') },
-    });
+    // Check case-insensitive duplicate matching collection index collation
+    let existing = null;
+    const collationQuery = Category.findOne({ name: trimmedName });
+    if (collationQuery && typeof collationQuery.collation === 'function') {
+      try {
+        existing = await collationQuery.collation({ locale: 'en', strength: 2 });
+      } catch (collatErr) {
+        existing = null;
+      }
+    }
+    if (!existing) {
+      existing = await Category.findOne({
+        name: { $regex: new RegExp(`^${escapeRegex(trimmedName)}$`, 'i') },
+      });
+    }
 
     if (existing) {
       return res.status(400).json({
@@ -246,6 +276,7 @@ const updateCategory = async (req, res, next) => {
     }
 
     const oldName = category.name;
+    const oldDescription = category.description || '';
     let nameChanged = false;
     let targetName = oldName;
 
@@ -279,10 +310,21 @@ const updateCategory = async (req, res, next) => {
 
       // Check if name is changing
       if (trimmedName.toLowerCase() !== oldName.toLowerCase()) {
-        const duplicate = await Category.findOne({
-          _id: { $ne: id },
-          name: { $regex: new RegExp(`^${escapeRegex(trimmedName)}$`, 'i') },
-        });
+        let duplicate = null;
+        const collationQuery = Category.findOne({ _id: { $ne: id }, name: trimmedName });
+        if (collationQuery && typeof collationQuery.collation === 'function') {
+          try {
+            duplicate = await collationQuery.collation({ locale: 'en', strength: 2 });
+          } catch (collatErr) {
+            duplicate = null;
+          }
+        }
+        if (!duplicate) {
+          duplicate = await Category.findOne({
+            _id: { $ne: id },
+            name: { $regex: new RegExp(`^${escapeRegex(trimmedName)}$`, 'i') },
+          });
+        }
 
         if (duplicate) {
           return res.status(400).json({
@@ -325,18 +367,35 @@ const updateCategory = async (req, res, next) => {
       category.name = targetName;
     }
 
-    // Atomic rename consistency: Use MongoDB transaction when replica set is available,
-    // or compensating rollback strategy when transactions are unsupported.
+    // Atomic rename consistency: Use MongoDB transaction when replica set is available.
+    // Fall back to compensating rollback ONLY if the deployment specifically does not support transactions.
     let session = null;
     let isTransactionActive = false;
 
-    try {
-      session = await mongoose.startSession();
-      session.startTransaction();
-      isTransactionActive = true;
-    } catch (sessionErr) {
-      // Standalone MongoDB instance without replica set support
-      session = null;
+    if (mongoose.connection && mongoose.connection.client && typeof mongoose.connection.client.startSession === 'function') {
+      try {
+        session = await mongoose.startSession();
+        session.startTransaction();
+        isTransactionActive = true;
+      } catch (sessionErr) {
+        if (session) {
+          try {
+            session.endSession();
+          } catch (endErr) {
+            // ignore cleanup error
+          }
+          session = null;
+        }
+
+        // Check if error specifically indicates unsupported transaction numbers / replica set
+        if (isTransactionsUnsupportedError(sessionErr)) {
+          isTransactionActive = false;
+        } else {
+          // Genuine database connection / network error: abort immediately without fallback
+          throw sessionErr;
+        }
+      }
+    } else {
       isTransactionActive = false;
     }
 
@@ -364,13 +423,20 @@ const updateCategory = async (req, res, next) => {
             );
           } catch (cascadeError) {
             // Compensating Rollback: Revert category name and description
-            await Category.findByIdAndUpdate(id, {
-              name: oldName,
-              description: category.description,
-            });
-            throw new Error(
-              `Failed to cascade category rename to associated products: ${cascadeError.message}. Category rename has been rolled back.`
-            );
+            try {
+              await Category.findByIdAndUpdate(id, {
+                name: oldName,
+                description: oldDescription,
+              });
+              throw new Error(
+                `Failed to cascade category rename to associated products: ${cascadeError.message}. Category rename has been rolled back.`
+              );
+            } catch (rollbackError) {
+              console.error('CRITICAL: Compensating rollback failed after product update failure:', rollbackError);
+              throw new Error(
+                `Failed to cascade category rename (${cascadeError.message}) AND compensating rollback failed: ${rollbackError.message}. Database may be in an inconsistent state.`
+              );
+            }
           }
         }
       }
@@ -380,13 +446,21 @@ const updateCategory = async (req, res, next) => {
         await session.commitTransaction();
       }
     } catch (saveError) {
-      if (isTransactionActive) {
-        await session.abortTransaction();
+      if (isTransactionActive && session) {
+        try {
+          await session.abortTransaction();
+        } catch (abortErr) {
+          console.error('Error aborting transaction:', abortErr);
+        }
       }
       throw saveError;
     } finally {
       if (session) {
-        session.endSession();
+        try {
+          session.endSession();
+        } catch (endErr) {
+          console.error('Error ending transaction session:', endErr);
+        }
       }
     }
 

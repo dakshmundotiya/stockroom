@@ -363,6 +363,8 @@ async function runCategoryTests() {
       };
 
       const origStartSession = mongoose.startSession;
+      const origClient = mongoose.connection.client;
+      mongoose.connection.client = { startSession: () => {} };
       mongoose.startSession = async () => mockSession;
 
       const txCat = {
@@ -387,8 +389,12 @@ async function runCategoryTests() {
       await categoryController.updateCategory(txReq, txRes, () => {});
       assert(transactionStarted && transactionCommitted && sessionEnded, 'MongoDB transaction starts, commits, and closes cleanly on rename');
 
-      // Case B: Non-transactional Compensating Rollback when Product update fails
-      mongoose.startSession = async () => { throw new Error('ReplicaSetNotFound'); }; // Simulate standalone instance
+      // Case B: Non-transactional Compensating Rollback when Product update fails (simulating standalone instance)
+      mongoose.startSession = async () => {
+        const err = new Error('Transaction numbers are only allowed on a replica set member or mongos');
+        err.code = 20;
+        throw err;
+      };
 
       let rollbackCalledWith = null;
       Category.findByIdAndUpdate = async (id, update) => {
@@ -423,7 +429,49 @@ async function runCategoryTests() {
         'Compensating rollback restores original category name when product update fails'
       );
 
+      // Case C: Arbitrary network/database error does NOT fall back
+      mongoose.startSession = async () => {
+        throw new Error('MongoNetworkTimeoutError: connection timed out');
+      };
+
+      let networkErrCaught = null;
+      const netReq = {
+        params: { id: '507f1f77bcf86cd799439011' },
+        body: { name: 'Botanical Planters & Pots' },
+      };
+      const netRes = createMockRes();
+      await categoryController.updateCategory(netReq, netRes, (err) => {
+        networkErrCaught = err;
+      });
+      assert(
+        Boolean(networkErrCaught && networkErrCaught.message.includes('MongoNetworkTimeoutError')),
+        'Arbitrary database/network errors abort immediately and do NOT trigger non-transactional fallback'
+      );
+
+      // Case D: Handling when compensating rollback itself fails
+      mongoose.startSession = async () => {
+        throw new Error('transactions are not supported on this deployment');
+      };
+      Category.findByIdAndUpdate = async () => {
+        throw new Error('Secondary failure during rollback execution');
+      };
+
+      let doubleErrCaught = null;
+      const doubleFailReq = {
+        params: { id: '507f1f77bcf86cd799439011' },
+        body: { name: 'Terracotta & Ceramics' },
+      };
+      const doubleFailRes = createMockRes();
+      await categoryController.updateCategory(doubleFailReq, doubleFailRes, (err) => {
+        doubleErrCaught = err;
+      });
+      assert(
+        Boolean(doubleErrCaught && doubleErrCaught.message.includes('compensating rollback failed')),
+        'Failure of compensating rollback is explicitly caught, reported, and never succeeds'
+      );
+
       mongoose.startSession = origStartSession;
+      mongoose.connection.client = origClient;
 
       // 13. Deleting a category used by products returns HTTP 409 Conflict
       Product.countDocuments = async () => 2; // In use
