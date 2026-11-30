@@ -325,14 +325,69 @@ const updateCategory = async (req, res, next) => {
       category.name = targetName;
     }
 
-    await category.save();
+    // Atomic rename consistency: Use MongoDB transaction when replica set is available,
+    // or compensating rollback strategy when transactions are unsupported.
+    let session = null;
+    let isTransactionActive = false;
 
-    // If category name changed, cascade update to all referencing products
-    if (nameChanged) {
-      await Product.updateMany(
-        { category: oldName },
-        { $set: { category: targetName } }
-      );
+    try {
+      session = await mongoose.startSession();
+      session.startTransaction();
+      isTransactionActive = true;
+    } catch (sessionErr) {
+      // Standalone MongoDB instance without replica set support
+      session = null;
+      isTransactionActive = false;
+    }
+
+    try {
+      // 1. Save Category document
+      if (isTransactionActive) {
+        await category.save({ session });
+      } else {
+        await category.save();
+      }
+
+      // 2. Cascade rename to all associated Product documents
+      if (nameChanged) {
+        if (isTransactionActive) {
+          await Product.updateMany(
+            { category: oldName },
+            { $set: { category: targetName } },
+            { session }
+          );
+        } else {
+          try {
+            await Product.updateMany(
+              { category: oldName },
+              { $set: { category: targetName } }
+            );
+          } catch (cascadeError) {
+            // Compensating Rollback: Revert category name and description
+            await Category.findByIdAndUpdate(id, {
+              name: oldName,
+              description: category.description,
+            });
+            throw new Error(
+              `Failed to cascade category rename to associated products: ${cascadeError.message}. Category rename has been rolled back.`
+            );
+          }
+        }
+      }
+
+      // 3. Commit transaction if active
+      if (isTransactionActive) {
+        await session.commitTransaction();
+      }
+    } catch (saveError) {
+      if (isTransactionActive) {
+        await session.abortTransaction();
+      }
+      throw saveError;
+    } finally {
+      if (session) {
+        session.endSession();
+      }
     }
 
     const productCount = await Product.countDocuments({ category: category.name });

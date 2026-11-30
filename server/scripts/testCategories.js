@@ -348,6 +348,83 @@ async function runCategoryTests() {
         '11. Renaming category cascades to associated products via Product.updateMany'
       );
 
+      // Audit Verification: Transaction Support & Compensating Rollback Strategy
+      // Case A: Transaction Active
+      let transactionStarted = false;
+      let transactionCommitted = false;
+      let transactionAborted = false;
+      let sessionEnded = false;
+
+      const mockSession = {
+        startTransaction: () => { transactionStarted = true; },
+        commitTransaction: async () => { transactionCommitted = true; },
+        abortTransaction: async () => { transactionAborted = true; },
+        endSession: () => { sessionEnded = true; },
+      };
+
+      const origStartSession = mongoose.startSession;
+      mongoose.startSession = async () => mockSession;
+
+      const txCat = {
+        _id: new mongoose.Types.ObjectId('507f1f77bcf86cd799439011'),
+        name: 'Lamps & Lanterns',
+        description: 'Ambient lamps',
+        save: async function (opts) {
+          assert(opts && opts.session === mockSession, 'category.save executed inside MongoDB transaction session');
+        },
+      };
+      Category.findById = async () => txCat;
+      Product.updateMany = async (filter, update, opts) => {
+        assert(opts && opts.session === mockSession, 'Product.updateMany executed inside MongoDB transaction session');
+        return { modifiedCount: 1 };
+      };
+
+      const txReq = {
+        params: { id: '507f1f77bcf86cd799439011' },
+        body: { name: 'Lighting & Lanterns' },
+      };
+      const txRes = createMockRes();
+      await categoryController.updateCategory(txReq, txRes, () => {});
+      assert(transactionStarted && transactionCommitted && sessionEnded, 'MongoDB transaction starts, commits, and closes cleanly on rename');
+
+      // Case B: Non-transactional Compensating Rollback when Product update fails
+      mongoose.startSession = async () => { throw new Error('ReplicaSetNotFound'); }; // Simulate standalone instance
+
+      let rollbackCalledWith = null;
+      Category.findByIdAndUpdate = async (id, update) => {
+        rollbackCalledWith = { id, update };
+        return true;
+      };
+
+      const failCat = {
+        _id: new mongoose.Types.ObjectId('507f1f77bcf86cd799439011'),
+        name: 'Vases & Pottery',
+        description: 'Ceramics',
+        save: async function () {},
+      };
+      Category.findById = async () => failCat;
+      Product.updateMany = async () => {
+        throw new Error('Database write failure on Product collection');
+      };
+
+      let errorCaught = null;
+      const failReq = {
+        params: { id: '507f1f77bcf86cd799439011' },
+        body: { name: 'Vases & Botanical Planters' },
+      };
+      const failRes = createMockRes();
+      await categoryController.updateCategory(failReq, failRes, (err) => {
+        errorCaught = err;
+      });
+
+      assert(Boolean(errorCaught), 'Error propagated and success NOT reported when product cascade update fails');
+      assert(
+        rollbackCalledWith && rollbackCalledWith.update.name === 'Vases & Pottery',
+        'Compensating rollback restores original category name when product update fails'
+      );
+
+      mongoose.startSession = origStartSession;
+
       // 13. Deleting a category used by products returns HTTP 409 Conflict
       Product.countDocuments = async () => 2; // In use
       const deleteUsedReq = { params: { id: '507f1f77bcf86cd799439011' } };
