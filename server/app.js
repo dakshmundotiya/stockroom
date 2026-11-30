@@ -4,6 +4,7 @@ const cookieParser = require('cookie-parser');
 const mongoose = require('mongoose');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
 const authRoutes = require('./routes/authRoutes');
+const categoryRoutes = require('./routes/categoryRoutes');
 
 const app = express();
 
@@ -84,6 +85,9 @@ app.get('/', (req, res) => {
 
 // Authentication Routes
 app.use('/api/auth', authRoutes);
+
+// Category Management Routes
+app.use('/api/categories', categoryRoutes);
 
 // Centralized 404 & Error Handling
 app.use(notFound);
