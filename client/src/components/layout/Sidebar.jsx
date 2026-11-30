@@ -1,0 +1,174 @@
+import React from 'react';
+import { NavLink, useNavigate } from 'react-router-dom';
+import { 
+  LayoutDashboard, 
+  Package, 
+  Tags, 
+  AlertTriangle, 
+  Settings, 
+  LogOut,
+  X,
+  Store
+} from 'lucide-react';
+
+/**
+ * Stitch-inspired 240px Fixed Utility Sidebar
+ * Supports desktop fixed mode and mobile overlay drawer mode
+ */
+export const Sidebar = ({ isOpen, onClose }) => {
+  const navigate = useNavigate();
+
+  const navLinks = [
+    {
+      section: 'Inventory',
+      items: [
+        { name: 'Overview', path: '/overview', icon: LayoutDashboard },
+        { name: 'Products', path: '/products', icon: Package },
+        { name: 'Categories', path: '/categories', icon: Tags },
+        { 
+          name: 'Low Stock', 
+          path: '/low-stock', 
+          icon: AlertTriangle, 
+          badge: '12',
+          badgeVariant: 'error'
+        },
+      ],
+    },
+    {
+      section: 'Preferences',
+      items: [
+        { name: 'Settings', path: '/settings', icon: Settings },
+      ],
+    },
+  ];
+
+  const handleLogout = () => {
+    navigate('/login');
+    if (onClose) onClose();
+  };
+
+  return (
+    <>
+      {/* Mobile backdrop scrim */}
+      {isOpen && (
+        <div 
+          className="fixed inset-0 bg-[#1a1c19]/40 backdrop-blur-[2px] z-40 md:hidden transition-opacity"
+          onClick={onClose}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Sidebar container */}
+      <aside 
+        className={`
+          fixed top-0 bottom-0 left-0 w-60 bg-surface-container-lowest border-r border-border-default z-50
+          flex flex-col justify-between shadow-[0_1px_8px_rgba(0,0,0,0.02)] transition-transform duration-200 ease-in-out
+          ${isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}
+        `}
+      >
+        {/* Top: Brand Header & Nav Links */}
+        <div className="flex flex-col flex-1 overflow-y-auto">
+          {/* Header */}
+          <div className="h-16 px-4 flex items-center justify-between border-b border-border-default shrink-0">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded bg-primary-container text-white flex items-center justify-center shadow-xs">
+                <Store className="w-4 h-4 stroke-[2]" />
+              </div>
+              <span className="font-headline-sm text-headline-sm text-on-surface tracking-tight font-semibold">
+                Stockroom
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <span className="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm font-medium">
+                Boutique
+              </span>
+
+              {/* Close button for mobile */}
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1 rounded text-muted hover:text-on-surface md:hidden"
+                aria-label="Close menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Navigation Sections */}
+          <div className="p-3 space-y-6">
+            {navLinks.map((section) => (
+              <div key={section.section} className="space-y-1">
+                <span className="px-3 font-label-sm text-label-sm uppercase tracking-wider text-muted font-medium block">
+                  {section.section}
+                </span>
+
+                <nav className="space-y-0.5 pt-1">
+                  {section.items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <NavLink
+                        key={item.path}
+                        to={item.path}
+                        onClick={onClose}
+                        className={({ isActive }) => `
+                          flex items-center justify-between px-3 py-2 rounded text-body-md transition-colors select-none
+                          ${isActive 
+                            ? 'bg-surface-container-high text-primary font-semibold' 
+                            : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface font-normal'
+                          }
+                        `}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Icon className="w-4 h-4 shrink-0 stroke-[1.8]" />
+                          <span className="truncate">{item.name}</span>
+                        </div>
+
+                        {item.badge && (
+                          <span className="px-1.5 py-0.5 rounded bg-error-container text-error font-tabular-sm text-tabular-sm font-semibold">
+                            {item.badge}
+                          </span>
+                        )}
+                      </NavLink>
+                    );
+                  })}
+                </nav>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Bottom: Owner Profile & Logout */}
+        <div className="p-3.5 border-t border-border-default bg-surface-container-lowest shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 overflow-hidden">
+              <div className="w-8 h-8 rounded-full bg-primary-container/10 border border-primary-container/20 flex items-center justify-center shrink-0 text-primary-container font-semibold text-body-sm">
+                RS
+              </div>
+              <div className="flex flex-col min-w-0">
+                <span className="font-body-md text-on-surface font-semibold truncate leading-tight">
+                  Rajesh Sharma
+                </span>
+                <span className="font-body-sm text-on-surface-variant truncate">
+                  Admin / Owner
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="p-1.5 text-on-surface-variant hover:text-error hover:bg-error-container rounded transition-colors"
+              title="Log out"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </aside>
+    </>
+  );
+};
+
+export default Sidebar;
