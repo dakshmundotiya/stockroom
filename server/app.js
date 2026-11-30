@@ -3,6 +3,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const mongoose = require('mongoose');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
+const authRoutes = require('./routes/authRoutes');
 
 const app = express();
 
@@ -81,6 +82,9 @@ app.get('/', (req, res) => {
     healthCheck: '/api/health',
   });
 });
+
+// Authentication Routes
+app.use('/api/auth', authRoutes);
 
 // Centralized 404 & Error Handling
 app.use(notFound);

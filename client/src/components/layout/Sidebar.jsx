@@ -10,6 +10,7 @@ import {
   X,
   Store
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 
 /**
  * Stitch-inspired 240px Fixed Utility Sidebar
@@ -17,6 +18,7 @@ import {
  */
 export const Sidebar = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
 
   const navLinks = [
     {
@@ -42,9 +44,13 @@ export const Sidebar = ({ isOpen, onClose }) => {
     },
   ];
 
-  const handleLogout = () => {
-    navigate('/login');
-    if (onClose) onClose();
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } finally {
+      navigate('/login');
+      if (onClose) onClose();
+    }
   };
 
   return (
@@ -143,15 +149,15 @@ export const Sidebar = ({ isOpen, onClose }) => {
         <div className="p-3.5 border-t border-border-default bg-surface-container-lowest shrink-0">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 overflow-hidden">
-              <div className="w-8 h-8 rounded-full bg-primary-container/10 border border-primary-container/20 flex items-center justify-center shrink-0 text-primary-container font-semibold text-body-sm">
-                RS
+              <div className="w-8 h-8 rounded-full bg-primary-container/10 border border-primary-container/20 flex items-center justify-center shrink-0 text-primary-container font-semibold text-body-sm uppercase">
+                {user?.username ? user.username.substring(0, 2) : 'RS'}
               </div>
               <div className="flex flex-col min-w-0">
                 <span className="font-body-md text-on-surface font-semibold truncate leading-tight">
-                  Rajesh Sharma
+                  {user?.username || 'Rajesh Sharma'}
                 </span>
                 <span className="font-body-sm text-on-surface-variant truncate">
-                  Admin / Owner
+                  {user?.email || 'Admin / Owner'}
                 </span>
               </div>
             </div>

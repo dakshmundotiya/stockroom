@@ -1,0 +1,84 @@
+const mongoose = require('mongoose');
+const { verifyToken, COOKIE_NAME } = require('../utils/token');
+const { User } = require('../models');
+
+/**
+ * Authentication Middleware
+ * Validates JWT from HTTP-only cookie or Authorization header,
+ * loads associated User from database, and attaches to req.user.
+ */
+const requireAuth = async (req, res, next) => {
+  let token = null;
+
+  // 1. Primary: Extract from HTTP-only cookie
+  if (req.cookies && req.cookies[COOKIE_NAME]) {
+    token = req.cookies[COOKIE_NAME];
+  }
+
+  // 2. Secondary: Bearer authorization header fallback (API testing)
+  if (!token && req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
+    token = req.headers.authorization.split(' ')[1];
+  }
+
+  if (!token) {
+    return res.status(401).json({
+      success: false,
+      error: 'AuthenticationRequired',
+      message: 'Authentication required. No session token found.',
+    });
+  }
+
+  try {
+    // Verify signature and expiration
+    const decoded = verifyToken(token);
+
+    if (!decoded || !decoded.userId) {
+      return res.status(401).json({
+        success: false,
+        error: 'InvalidToken',
+        message: 'Invalid session token payload.',
+      });
+    }
+
+    // If MongoDB is connected, load user and exclude passwordHash
+    if (mongoose.connection.readyState === 1) {
+      const user = await User.findById(decoded.userId).select('-passwordHash');
+      if (!user) {
+        return res.status(401).json({
+          success: false,
+          error: 'UserNotFound',
+          message: 'The account associated with this session no longer exists.',
+        });
+      }
+      req.user = user;
+    } else {
+      // Offline fallback: Use verified payload directly
+      req.user = {
+        _id: decoded.userId,
+        id: decoded.userId,
+        email: decoded.email,
+        username: decoded.username,
+      };
+    }
+
+    next();
+  } catch (error) {
+    if (error.name === 'TokenExpiredError') {
+      return res.status(401).json({
+        success: false,
+        error: 'TokenExpiredError',
+        message: 'Session has expired. Please log in again.',
+      });
+    }
+
+    return res.status(401).json({
+      success: false,
+      error: 'JsonWebTokenError',
+      message: 'Invalid authentication token signature.',
+    });
+  }
+};
+
+module.exports = {
+  requireAuth,
+};

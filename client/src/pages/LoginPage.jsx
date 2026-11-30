@@ -1,31 +1,62 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Store, Lock, Mail, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { Store, Lock, Mail, ArrowRight, AlertCircle } from 'lucide-react';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import Card from '../components/common/Card';
 import { useToast } from '../context/ToastContext';
+import { useAuth } from '../context/AuthContext';
 
 export const LoginPage = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { addToast } = useToast();
-  const [email, setEmail] = useState('owner@stockroom.com');
-  const [password, setPassword] = useState('••••••••••••');
+  const { login, isAuthenticated } = useAuth();
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
 
-  const handleSubmit = (e) => {
+  // Destination after successful authentication
+  const from = location.state?.from?.pathname || '/overview';
+
+  // Redirect authenticated users away from /login
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate(from, { replace: true });
+    }
+  }, [isAuthenticated, navigate, from]);
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    setIsLoading(true);
+    setErrorMessage('');
 
-    setTimeout(() => {
-      setIsLoading(false);
+    if (!email || !password) {
+      setErrorMessage('Please enter both email and password.');
+      return;
+    }
+
+    try {
+      setIsLoading(true);
+      const data = await login(email, password);
       addToast({
         type: 'success',
         title: 'Authentication Successful',
-        message: 'Welcome back, Rajesh!',
+        message: `Welcome back, ${data.user?.username || 'Owner'}!`,
       });
-      navigate('/overview');
-    }, 600);
+      navigate(from, { replace: true });
+    } catch (err) {
+      const serverMessage = err.response?.data?.message || 'Invalid email or password.';
+      setErrorMessage(serverMessage);
+      addToast({
+        type: 'error',
+        title: 'Login Failed',
+        message: serverMessage,
+      });
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -47,6 +78,16 @@ export const LoginPage = () => {
         {/* Login Card */}
         <Card className="p-6">
           <form onSubmit={handleSubmit} className="space-y-4">
+            {errorMessage && (
+              <div
+                role="alert"
+                className="p-3 rounded bg-error-container/50 border border-error/20 flex items-start gap-2.5 text-error text-body-sm"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
+
             <Input
               label="Admin Email"
               type="email"
@@ -54,7 +95,9 @@ export const LoginPage = () => {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="owner@stockroom.com"
+              disabled={isLoading}
               required
+              autoFocus
             />
 
             <Input
@@ -64,6 +107,7 @@ export const LoginPage = () => {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••••••"
+              disabled={isLoading}
               required
             />
 
