@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
 const authRoutes = require('./routes/authRoutes');
 const categoryRoutes = require('./routes/categoryRoutes');
+const productRoutes = require('./routes/productRoutes');
 
 const app = express();
 
@@ -88,6 +89,9 @@ app.use('/api/auth', authRoutes);
 
 // Category Management Routes
 app.use('/api/categories', categoryRoutes);
+
+// Product Catalog Routes
+app.use('/api/products', productRoutes);
 
 // Centralized 404 & Error Handling
 app.use(notFound);

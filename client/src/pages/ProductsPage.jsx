@@ -1,15 +1,19 @@
-import React, { useState } from 'react';
-import { 
-  Plus, 
-  Search, 
-  LayoutList, 
-  LayoutGrid, 
-  ArrowUpDown, 
-  Package, 
-  MoreVertical,
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  Plus,
+  Search,
+  LayoutList,
+  LayoutGrid,
+  Package,
+  Eye,
   Edit2,
-  TrendingUp,
-  Trash2
+  Trash2,
+  AlertCircle,
+  RotateCw,
+  X,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
@@ -17,165 +21,468 @@ import Select from '../components/common/Select';
 import Badge from '../components/common/Badge';
 import Card from '../components/common/Card';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/common/Table';
-import Drawer from '../components/common/Drawer';
-import Modal from '../components/common/Modal';
+import EmptyState from '../components/common/EmptyState';
+import { TableRowSkeleton, Skeleton } from '../components/common/Skeleton';
+import ProductFormModal from '../components/products/ProductFormModal';
+import ProductDetailDrawer from '../components/products/ProductDetailDrawer';
+import DeleteProductModal from '../components/products/DeleteProductModal';
 import { useToast } from '../context/ToastContext';
+import productService from '../services/productService';
+import categoryService from '../services/categoryService';
+
+const STATUS_LABELS = {
+  'in-stock': 'In Stock',
+  'low-stock': 'Low Stock',
+  'out-of-stock': 'Out of Stock',
+};
+
+const SORT_OPTIONS = [
+  { value: 'createdAt_desc', label: 'Newest First' },
+  { value: 'createdAt_asc', label: 'Oldest First' },
+  { value: 'name_asc', label: 'Name: A to Z' },
+  { value: 'name_desc', label: 'Name: Z to A' },
+  { value: 'quantity_asc', label: 'Quantity: Low to High' },
+  { value: 'quantity_desc', label: 'Quantity: High to Low' },
+  { value: 'price_asc', label: 'Price: Low to High' },
+  { value: 'price_desc', label: 'Price: High to Low' },
+];
+
+const LIMIT_OPTIONS = [
+  { value: '10', label: '10 / page' },
+  { value: '20', label: '20 / page' },
+  { value: '50', label: '50 / page' },
+];
+
+const formatCurrency = (val) =>
+  `₹${Number(val || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
+/**
+ * Product thumbnail with graceful fallback if image URL is missing or fails to load
+ */
+const ProductThumb = ({ src, alt, className = 'w-10 h-10', iconClassName = 'w-4 h-4' }) => {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) {
+    return (
+      <div
+        className={`${className} rounded bg-surface-container-high border border-border-default flex items-center justify-center text-muted shrink-0`}
+      >
+        <Package className={iconClassName} />
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      onError={() => setFailed(true)}
+      className={`${className} rounded object-cover border border-border-default bg-surface-container-high shrink-0`}
+    />
+  );
+};
 
 export const ProductsPage = () => {
   const { addToast } = useToast();
-  const [viewMode, setViewMode] = useState('table'); // 'table' or 'grid'
-  const [searchQuery, setSearchQuery] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [selectedProduct, setSelectedProduct] = useState(null);
-  const [stockModalProduct, setStockModalProduct] = useState(null);
-  const [stockAdjustmentAmount, setStockAdjustmentAmount] = useState(5);
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const sampleProducts = [
-    {
-      id: 'prod-1',
-      name: 'Brass Ganesha Idol 8-inch',
-      sku: 'SKU-GAN-08',
-      category: 'Showpieces & Idols',
-      quantity: 18,
-      costPrice: 1200,
-      sellingPrice: 2450,
-      threshold: 5,
-      status: 'in-stock',
-      description: 'Solid brass hand-carved Ganesha idol with antique lacquer finish.',
+  // Read filter state from URL query parameters for consistent refresh/navigation behavior
+  const urlSearch = searchParams.get('search') || '';
+  const categoryFilter = searchParams.get('category') || 'all';
+  const statusFilter = searchParams.get('status') || 'all';
+  const sortBy = searchParams.get('sort') || 'createdAt_desc';
+  const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+  const limit = [10, 20, 50].includes(parseInt(searchParams.get('limit') || '20', 10))
+    ? parseInt(searchParams.get('limit') || '20', 10)
+    : 20;
+
+  // Local view preference (UI preference only — zero credentials)
+  const [viewMode, setViewMode] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('stockroom_products_view');
+      return saved === 'grid' ? 'grid' : 'table';
+    } catch {
+      return 'table';
+    }
+  });
+
+  // Search input mirrors URL search with debouncing
+  const [searchInput, setSearchInput] = useState(urlSearch);
+  const debounceRef = useRef(null);
+
+  // Server data states
+  const [products, setProducts] = useState([]);
+  const [pagination, setPagination] = useState({
+    total: 0,
+    page: 1,
+    limit: 20,
+    totalPages: 1,
+    hasNextPage: false,
+    hasPrevPage: false,
+  });
+  const [categories, setCategories] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
+
+  // Modal / Drawer states
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState(null);
+  const [isSubmittingForm, setIsSubmittingForm] = useState(false);
+  const [formServerError, setFormServerError] = useState('');
+
+  const [detailProduct, setDetailProduct] = useState(null);
+
+  const [deletingProduct, setDeletingProduct] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  const updateParams = useCallback(
+    (updates, { resetPage = false } = {}) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          Object.entries(updates).forEach(([key, value]) => {
+            if (
+              value === undefined ||
+              value === null ||
+              value === '' ||
+              value === 'all' ||
+              (key === 'sort' && value === 'createdAt_desc') ||
+              (key === 'page' && Number(value) === 1) ||
+              (key === 'limit' && Number(value) === 20)
+            ) {
+              next.delete(key);
+            } else {
+              next.set(key, String(value));
+            }
+          });
+          if (resetPage) {
+            next.delete('page');
+          }
+          return next;
+        },
+        { replace: true }
+      );
     },
-    {
-      id: 'prod-2',
-      name: 'Ceramic Lotus Aroma Diffuser',
-      sku: 'SKU-DIF-02',
-      category: 'Aroma & Diffusers',
-      quantity: 2,
-      costPrice: 350,
-      sellingPrice: 799,
-      threshold: 5,
-      status: 'low-stock',
-      description: 'Electric ultrasonic ceramic diffuser with warm ambient LED glow.',
-    },
-    {
-      id: 'prod-3',
-      name: 'Handcrafted Antique Lantern',
-      sku: 'SKU-LNT-01',
-      category: 'Lamps & Lighting',
-      quantity: 0,
-      costPrice: 600,
-      sellingPrice: 1299,
-      threshold: 5,
-      status: 'out-of-stock',
-      description: 'Vintage wrought iron glass hurricane candle lantern.',
-    },
-    {
-      id: 'prod-4',
-      name: 'Carved Sandalwood Incense Box',
-      sku: 'SKU-INC-04',
-      category: 'Aroma & Diffusers',
-      quantity: 24,
-      costPrice: 180,
-      sellingPrice: 450,
-      threshold: 5,
-      status: 'in-stock',
-      description: 'Authentic pure Mysore sandalwood carved decorative incense holder.',
-    },
-    {
-      id: 'prod-5',
-      name: 'Terracotta Tabletop Planter',
-      sku: 'SKU-TER-09',
-      category: 'Home Décor',
-      quantity: 4,
-      costPrice: 220,
-      sellingPrice: 550,
-      threshold: 5,
-      status: 'low-stock',
-      description: 'Hand-thrown terracotta pot with natural geometric engravings.',
-    },
-    {
-      id: 'prod-6',
-      name: 'Crystal Glass Votive Candle Holder',
-      sku: 'SKU-CRY-12',
-      category: 'Home Décor',
-      quantity: 32,
-      costPrice: 120,
-      sellingPrice: 320,
-      threshold: 5,
-      status: 'in-stock',
-      description: 'Faceted heavy lead-free crystal tealight holder set.',
-    },
+    [setSearchParams]
+  );
+
+  // Keep search input synchronized if URL changes externally (e.g., Clear Filters or back/forward)
+  useEffect(() => {
+    setSearchInput(urlSearch);
+  }, [urlSearch]);
+
+  // Debounce search query updates to URL
+  const handleSearchChange = (e) => {
+    const value = e.target.value;
+    setSearchInput(value);
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+    }
+    debounceRef.current = setTimeout(() => {
+      updateParams({ search: value.trim() }, { resetPage: true });
+    }, 350);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, []);
+
+  const handleViewChange = (mode) => {
+    setViewMode(mode);
+    try {
+      sessionStorage.setItem('stockroom_products_view', mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  // Load categories for filter dropdown and Add/Edit form
+  const loadCategories = useCallback(async () => {
+    try {
+      const res = await categoryService.getCategories();
+      if (res && Array.isArray(res.data)) {
+        setCategories(res.data);
+      }
+    } catch {
+      // Non-blocking: product list can still render
+    }
+  }, []);
+
+  useEffect(() => {
+    loadCategories();
+  }, [loadCategories]);
+
+  // Load products whenever query params change
+  const loadProducts = useCallback(async () => {
+    try {
+      setIsLoading(true);
+      setFetchError('');
+      const res = await productService.getProducts({
+        search: urlSearch,
+        category: categoryFilter,
+        status: statusFilter,
+        sort: sortBy,
+        page,
+        limit,
+      });
+      setProducts(Array.isArray(res?.data) ? res.data : []);
+      if (res?.pagination) {
+        setPagination(res.pagination);
+      }
+    } catch (err) {
+      const msg = err.response?.data?.message || err.message || 'Failed to load products.';
+      setFetchError(msg);
+      addToast({
+        type: 'error',
+        title: 'Error Loading Products',
+        message: msg,
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  }, [urlSearch, categoryFilter, statusFilter, sortBy, page, limit, addToast]);
+
+  useEffect(() => {
+    loadProducts();
+  }, [loadProducts]);
+
+  const hasActiveFilters = Boolean(
+    urlSearch ||
+      categoryFilter !== 'all' ||
+      statusFilter !== 'all' ||
+      sortBy !== 'createdAt_desc'
+  );
+
+  const handleClearFilters = () => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    setSearchInput('');
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams();
+        const currentLimit = prev.get('limit');
+        if (currentLimit && currentLimit !== '20') {
+          next.set('limit', currentLimit);
+        }
+        return next;
+      },
+      { replace: true }
+    );
+  };
+
+  // Open Add Product drawer
+  const handleOpenAdd = () => {
+    setEditingProduct(null);
+    setFormServerError('');
+    loadCategories();
+    setIsFormOpen(true);
+  };
+
+  // Open Edit Product drawer
+  const handleOpenEdit = (product) => {
+    setDetailProduct(null);
+    setEditingProduct(product);
+    setFormServerError('');
+    loadCategories();
+    setIsFormOpen(true);
+  };
+
+  // Submit Add / Edit Product
+  const handleFormSubmit = async (payload) => {
+    if (isSubmittingForm) return;
+    setFormServerError('');
+
+    try {
+      setIsSubmittingForm(true);
+      if (editingProduct) {
+        const res = await productService.updateProduct(editingProduct.id, payload);
+        addToast({
+          type: 'success',
+          title: 'Product Updated',
+          message: res?.message || `Updated "${payload.name}" successfully.`,
+        });
+      } else {
+        const res = await productService.createProduct(payload);
+        addToast({
+          type: 'success',
+          title: 'Product Added',
+          message: res?.message || `Created "${payload.name}" successfully.`,
+        });
+      }
+
+      setIsFormOpen(false);
+      setEditingProduct(null);
+      await Promise.all([loadProducts(), loadCategories()]);
+    } catch (err) {
+      const msg =
+        err.response?.data?.message ||
+        (editingProduct ? 'Failed to update product.' : 'Failed to create product.');
+      setFormServerError(msg);
+      addToast({
+        type: 'error',
+        title: editingProduct ? 'Update Failed' : 'Creation Failed',
+        message: msg,
+      });
+    } finally {
+      setIsSubmittingForm(false);
+    }
+  };
+
+  // Open Delete confirmation modal
+  const handleOpenDelete = (product) => {
+    setDetailProduct(null);
+    setDeletingProduct(product);
+    setDeleteError('');
+  };
+
+  // Confirm Delete Product
+  const handleConfirmDelete = async () => {
+    if (!deletingProduct || isDeleting) return;
+    setDeleteError('');
+
+    try {
+      setIsDeleting(true);
+      const res = await productService.deleteProduct(deletingProduct.id);
+      addToast({
+        type: 'success',
+        title: 'Product Deleted',
+        message: res?.message || `Deleted "${deletingProduct.name}" successfully.`,
+      });
+      setDeletingProduct(null);
+
+      // Step back a page if we just removed the last item on a non-first page
+      if (products.length === 1 && page > 1) {
+        updateParams({ page: page - 1 });
+      } else {
+        await Promise.all([loadProducts(), loadCategories()]);
+      }
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Failed to delete product.';
+      setDeleteError(msg);
+      addToast({
+        type: 'error',
+        title: 'Delete Failed',
+        message: msg,
+      });
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const categoryFilterOptions = [
+    { value: 'all', label: 'All Categories' },
+    ...categories.map((cat) => ({ value: cat.name, label: cat.name })),
   ];
 
-  const handleStockUpdate = () => {
-    if (!stockModalProduct) return;
-    addToast({
-      type: 'success',
-      title: 'Stock Updated',
-      message: `Adjusted inventory for ${stockModalProduct.name}.`,
-    });
-    setStockModalProduct(null);
-  };
+  // Keep selected category visible if URL contains a category name before list finishes loading
+  if (
+    categoryFilter !== 'all' &&
+    !categoryFilterOptions.some(
+      (opt) => opt.value.toLowerCase() === categoryFilter.toLowerCase()
+    )
+  ) {
+    categoryFilterOptions.push({ value: categoryFilter, label: categoryFilter });
+  }
+
+  const startItem = pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1;
+  const endItem = Math.min(pagination.page * pagination.limit, pagination.total);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <h1 className="font-headline-lg text-headline-lg font-semibold text-on-surface">
               Products
             </h1>
-            <span className="px-2 py-0.5 rounded bg-surface-container-high text-muted font-tabular-sm text-tabular-sm font-semibold">
-              {sampleProducts.length} items
-            </span>
+            {!isLoading && (
+              <Badge variant="neutral" size="sm" className="tabular-nums">
+                {pagination.total} {pagination.total === 1 ? 'item' : 'items'}
+              </Badge>
+            )}
           </div>
           <p className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
-            Manage, track and update your shop inventory catalog.
+            Manage, track, and update your shop inventory catalog.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {/* View Mode Switcher */}
           <div className="flex items-center p-0.5 rounded bg-surface-container border border-border-default">
             <button
               type="button"
-              onClick={() => setViewMode('table')}
-              className={`p-1.5 rounded transition-all ${
+              onClick={() => handleViewChange('table')}
+              className={`p-1.5 rounded transition-all cursor-pointer ${
                 viewMode === 'table'
-                  ? 'bg-surface-container-lowest text-primary-container shadow-xs font-semibold'
+                  ? 'bg-surface-container-lowest text-primary-container shadow-xs'
                   : 'text-muted hover:text-on-surface'
               }`}
               title="Table View"
+              aria-label="Table View"
+              aria-pressed={viewMode === 'table'}
             >
               <LayoutList className="w-4 h-4" />
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('grid')}
-              className={`p-1.5 rounded transition-all ${
+              onClick={() => handleViewChange('grid')}
+              className={`p-1.5 rounded transition-all cursor-pointer ${
                 viewMode === 'grid'
-                  ? 'bg-surface-container-lowest text-primary-container shadow-xs font-semibold'
+                  ? 'bg-surface-container-lowest text-primary-container shadow-xs'
                   : 'text-muted hover:text-on-surface'
               }`}
               title="Grid View"
+              aria-label="Grid View"
+              aria-pressed={viewMode === 'grid'}
             >
               <LayoutGrid className="w-4 h-4" />
             </button>
           </div>
+
+          <Button
+            variant="outline"
+            size="sm"
+            iconLeft={RotateCw}
+            onClick={() => {
+              loadProducts();
+              loadCategories();
+            }}
+            disabled={isLoading}
+            title="Refresh products"
+          >
+            Refresh
+          </Button>
+
+          <Button
+            variant="primary"
+            size="sm"
+            iconLeft={Plus}
+            onClick={handleOpenAdd}
+          >
+            Add Product
+          </Button>
         </div>
       </div>
 
       {/* Toolbar: Search, Filters & Sorting */}
       <Card className="p-3">
-        <div className="flex flex-col md:flex-row items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3 w-full md:w-auto flex-1">
-            <div className="w-full sm:w-72">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 flex-1">
+            <div className="w-full sm:w-64 md:w-72">
               <Input
-                placeholder="Search products by name, SKU..."
+                placeholder="Search by name or SKU..."
                 iconLeft={Search}
                 size="sm"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                value={searchInput}
+                onChange={handleSearchChange}
+                aria-label="Search products"
               />
             </div>
 
@@ -183,14 +490,9 @@ export const ProductsPage = () => {
               <Select
                 size="sm"
                 value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                options={[
-                  { value: 'all', label: 'All Categories' },
-                  { value: 'showpieces', label: 'Showpieces' },
-                  { value: 'aroma', label: 'Aroma' },
-                  { value: 'lamps', label: 'Lamps' },
-                  { value: 'decor', label: 'Home Décor' },
-                ]}
+                onChange={(e) => updateParams({ category: e.target.value }, { resetPage: true })}
+                options={categoryFilterOptions}
+                aria-label="Filter by category"
               />
             </div>
 
@@ -198,279 +500,405 @@ export const ProductsPage = () => {
               <Select
                 size="sm"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => updateParams({ status: e.target.value }, { resetPage: true })}
                 options={[
                   { value: 'all', label: 'All Statuses' },
                   { value: 'in-stock', label: 'In Stock' },
                   { value: 'low-stock', label: 'Low Stock' },
                   { value: 'out-of-stock', label: 'Out of Stock' },
                 ]}
+                aria-label="Filter by stock status"
               />
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-end md:self-auto shrink-0">
-            <Button size="sm" variant="outline" iconLeft={ArrowUpDown}>
-              Sort: Name A-Z
-            </Button>
+          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
+            <div className="w-full sm:w-48">
+              <Select
+                size="sm"
+                value={sortBy}
+                onChange={(e) => updateParams({ sort: e.target.value }, { resetPage: true })}
+                options={SORT_OPTIONS}
+                aria-label="Sort products"
+              />
+            </div>
+
+            {hasActiveFilters && (
+              <Button
+                size="sm"
+                variant="ghost"
+                iconLeft={X}
+                onClick={handleClearFilters}
+                className="shrink-0"
+              >
+                Clear
+              </Button>
+            )}
           </div>
         </div>
       </Card>
 
-      {/* View Mode: Table Layout */}
-      {viewMode === 'table' ? (
-        <Table>
-          <TableHeader>
-            <TableRow density="compact">
-              <TableHead>Product</TableHead>
-              <TableHead>SKU</TableHead>
-              <TableHead>Category</TableHead>
-              <TableHead align="right">Cost Price</TableHead>
-              <TableHead align="right">Selling Price</TableHead>
-              <TableHead align="right">Units</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead align="right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {sampleProducts.map((p) => (
-              <TableRow 
-                key={p.id} 
-                clickable 
-                onClick={() => setSelectedProduct(p)}
-              >
-                <TableCell>
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded bg-surface-container-high border border-border-default flex items-center justify-center text-muted shrink-0">
-                      <Package className="w-4 h-4" />
-                    </div>
-                    <span className="font-medium text-on-surface hover:text-primary-container">
-                      {p.name}
-                    </span>
-                  </div>
-                </TableCell>
-                <TableCell className="font-mono text-body-sm text-muted">
-                  {p.sku}
-                </TableCell>
-                <TableCell>
-                  <Badge variant="neutral">{p.category}</Badge>
-                </TableCell>
-                <TableCell align="right" tabular>
-                  ₹{p.costPrice.toLocaleString('en-IN')}
-                </TableCell>
-                <TableCell align="right" tabular className="font-semibold text-on-surface">
-                  ₹{p.sellingPrice.toLocaleString('en-IN')}
-                </TableCell>
-                <TableCell align="right" tabular className="font-semibold">
-                  <span className={p.quantity === 0 ? 'text-error' : p.quantity <= p.threshold ? 'text-warning' : ''}>
-                    {p.quantity}
-                  </span>
-                </TableCell>
-                <TableCell>
-                  <Badge variant={p.status} dot>
-                    {p.status === 'in-stock' ? 'In Stock' : p.status === 'low-stock' ? 'Low Stock' : 'Out of Stock'}
-                  </Badge>
-                </TableCell>
-                <TableCell align="right" onClick={(e) => e.stopPropagation()}>
-                  <div className="flex items-center justify-end gap-1">
-                    <Button 
-                      size="sm" 
-                      variant="ghost" 
-                      onClick={() => setStockModalProduct(p)}
-                      title="Adjust Stock"
-                    >
-                      <TrendingUp className="w-3.5 h-3.5" />
-                    </Button>
-                    <Button 
-                      size="sm" 
-                      variant="ghost" 
-                      onClick={() => setSelectedProduct(p)}
-                      title="Inspect"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      ) : (
-        /* View Mode: Grid Layout */
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {sampleProducts.map((p) => (
-            <Card 
-              key={p.id} 
-              hoverable 
-              className="flex flex-col justify-between overflow-hidden cursor-pointer group"
-              onClick={() => setSelectedProduct(p)}
-            >
-              <div>
-                {/* 1:1 Photo Frame */}
-                <div className="aspect-square w-full bg-surface-container-high border-b border-border-default relative flex items-center justify-center text-muted">
-                  <Package className="w-12 h-12 stroke-[1.2]" />
-                  <div className="absolute top-2.5 right-2.5">
-                    <Badge variant={p.status} dot>
-                      {p.status === 'in-stock' ? 'In Stock' : p.status === 'low' ? 'Low' : 'Out'}
-                    </Badge>
-                  </div>
-                </div>
-
-                <div className="p-3.5 space-y-1">
-                  <span className="font-label-sm text-muted uppercase tracking-wider block">
-                    {p.category}
-                  </span>
-                  <h4 className="font-label-md font-semibold text-on-surface line-clamp-1 group-hover:text-primary-container transition-colors">
-                    {p.name}
-                  </h4>
-                  <span className="font-mono text-body-sm text-muted block">
-                    {p.sku}
-                  </span>
-                </div>
-              </div>
-
-              <div className="p-3.5 pt-0 border-t border-border-default mt-2 flex items-center justify-between">
-                <div>
-                  <span className="font-label-sm text-muted block">Selling Price</span>
-                  <span className="font-tabular-md font-semibold text-primary-container">
-                    ₹{p.sellingPrice.toLocaleString('en-IN')}
-                  </span>
-                </div>
-                <div className="text-right">
-                  <span className="font-label-sm text-muted block">Quantity</span>
-                  <span className="font-tabular-md font-semibold text-on-surface">
-                    {p.quantity} units
-                  </span>
-                </div>
-              </div>
-            </Card>
-          ))}
+      {/* Fetch Error Banner */}
+      {fetchError && (
+        <div
+          role="alert"
+          className="p-4 rounded-lg bg-error-container/40 border border-error/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-error"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-label-md font-semibold">Failed to load products</p>
+              <p className="font-body-sm text-on-surface-variant mt-0.5">{fetchError}</p>
+            </div>
+          </div>
+          <Button variant="outline" size="sm" onClick={loadProducts} className="shrink-0">
+            Retry
+          </Button>
         </div>
       )}
 
+      {/* Main Content */}
+      {isLoading ? (
+        viewMode === 'table' ? (
+          <Table>
+            <TableHeader>
+              <TableRow density="compact">
+                <TableHead>Product</TableHead>
+                <TableHead>SKU</TableHead>
+                <TableHead>Category</TableHead>
+                <TableHead align="right">Cost Price</TableHead>
+                <TableHead align="right">Selling Price</TableHead>
+                <TableHead align="right">Quantity</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead align="right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {Array.from({ length: 6 }).map((_, i) => (
+                <TableRowSkeleton key={i} columns={8} />
+              ))}
+            </TableBody>
+          </Table>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <Card key={i} className="overflow-hidden">
+                <Skeleton className="aspect-square w-full rounded-none" />
+                <div className="p-3.5 space-y-2">
+                  <Skeleton variant="text" className="w-1/3 h-3" />
+                  <Skeleton variant="text" className="w-3/4 h-4" />
+                  <Skeleton variant="text" className="w-1/2 h-3" />
+                </div>
+              </Card>
+            ))}
+          </div>
+        )
+      ) : products.length === 0 && !fetchError ? (
+        <EmptyState
+          icon={hasActiveFilters ? Search : Package}
+          title={hasActiveFilters ? 'No matching products' : 'No products in your catalog yet'}
+          description={
+            hasActiveFilters
+              ? 'No inventory items match your current search or filter criteria. Try adjusting or clearing your filters.'
+              : 'Add your first gift or home décor item to start tracking quantities, prices, and stock status.'
+          }
+          action={
+            hasActiveFilters ? (
+              <Button variant="outline" size="sm" iconLeft={X} onClick={handleClearFilters}>
+                Clear Filters
+              </Button>
+            ) : (
+              <Button variant="primary" size="sm" iconLeft={Plus} onClick={handleOpenAdd}>
+                Add First Product
+              </Button>
+            )
+          }
+        />
+      ) : products.length > 0 ? (
+        <>
+          {viewMode === 'table' ? (
+            <Table>
+              <TableHeader>
+                <TableRow density="compact">
+                  <TableHead>Product</TableHead>
+                  <TableHead>SKU</TableHead>
+                  <TableHead>Category</TableHead>
+                  <TableHead align="right">Cost Price</TableHead>
+                  <TableHead align="right">Selling Price</TableHead>
+                  <TableHead align="right">Quantity</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead align="right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {products.map((p) => {
+                  const status = p.stockStatus || 'out-of-stock';
+                  return (
+                    <TableRow
+                      key={p.id}
+                      clickable
+                      onClick={() => setDetailProduct(p)}
+                    >
+                      <TableCell>
+                        <div className="flex items-center gap-3 min-w-[200px]">
+                          <ProductThumb
+                            src={p.imageUrl}
+                            alt={p.name}
+                            className="w-10 h-10"
+                            iconClassName="w-4 h-4"
+                          />
+                          <span className="font-medium text-on-surface line-clamp-1">
+                            {p.name}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="font-mono text-body-sm text-muted whitespace-nowrap">
+                        {p.sku || '—'}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <Badge variant="neutral">{p.category}</Badge>
+                      </TableCell>
+                      <TableCell align="right" tabular className="whitespace-nowrap">
+                        {formatCurrency(p.costPrice)}
+                      </TableCell>
+                      <TableCell align="right" tabular className="font-semibold text-on-surface whitespace-nowrap">
+                        {formatCurrency(p.sellingPrice)}
+                      </TableCell>
+                      <TableCell align="right" tabular className="font-semibold whitespace-nowrap">
+                        <span
+                          className={
+                            status === 'out-of-stock'
+                              ? 'text-error'
+                              : status === 'low-stock'
+                              ? 'text-warning'
+                              : 'text-on-surface'
+                          }
+                        >
+                          {p.quantity}
+                        </span>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <Badge variant={status} dot>
+                          {STATUS_LABELS[status] || status}
+                        </Badge>
+                      </TableCell>
+                      <TableCell align="right" onClick={(e) => e.stopPropagation()} className="whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setDetailProduct(p)}
+                            title="View Details"
+                            aria-label={`View ${p.name}`}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleOpenEdit(p)}
+                            title="Edit Product"
+                            aria-label={`Edit ${p.name}`}
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-muted hover:text-error"
+                            onClick={() => handleOpenDelete(p)}
+                            title="Delete Product"
+                            aria-label={`Delete ${p.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              {products.map((p) => {
+                const status = p.stockStatus || 'out-of-stock';
+                return (
+                  <Card
+                    key={p.id}
+                    hoverable
+                    className="flex flex-col justify-between overflow-hidden cursor-pointer group"
+                    onClick={() => setDetailProduct(p)}
+                  >
+                    <div>
+                      <div className="aspect-square w-full bg-surface-container-high border-b border-border-default relative flex items-center justify-center overflow-hidden">
+                        <ProductThumb
+                          src={p.imageUrl}
+                          alt={p.name}
+                          className="w-full h-full rounded-none border-0"
+                          iconClassName="w-12 h-12 stroke-[1.2]"
+                        />
+                        <div className="absolute top-2.5 right-2.5">
+                          <Badge variant={status} dot>
+                            {STATUS_LABELS[status] || status}
+                          </Badge>
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 space-y-1">
+                        <span className="text-label-sm text-muted uppercase tracking-wider block truncate">
+                          {p.category}
+                        </span>
+                        <h4 className="text-label-md font-semibold text-on-surface line-clamp-2 group-hover:text-primary-container transition-colors">
+                          {p.name}
+                        </h4>
+                        <span className="font-mono text-label-sm text-muted block truncate">
+                          {p.sku || 'No SKU'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="px-3.5 py-3 border-t border-border-default space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-label-sm text-muted block">Selling Price</span>
+                          <span className="text-body-md font-semibold text-primary-container tabular-nums">
+                            {formatCurrency(p.sellingPrice)}
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-label-sm text-muted block">Stock</span>
+                          <span
+                            className={`text-body-md font-semibold tabular-nums ${
+                              status === 'out-of-stock'
+                                ? 'text-error'
+                                : status === 'low-stock'
+                                ? 'text-warning'
+                                : 'text-on-surface'
+                            }`}
+                          >
+                            {p.quantity} units
+                          </span>
+                        </div>
+                      </div>
+
+                      <div
+                        className="flex items-center justify-end gap-1 pt-1 border-t border-border-default/60"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleOpenEdit(p)}
+                          iconLeft={Edit2}
+                          className="h-7 px-2"
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleOpenDelete(p)}
+                          title="Delete Product"
+                          aria-label={`Delete ${p.name}`}
+                          className="h-7 px-2 text-muted hover:text-error"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Pagination Footer */}
+          <Card className="p-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-body-sm text-on-surface-variant tabular-nums">
+                Showing <span className="font-medium text-on-surface">{startItem}</span>–
+                <span className="font-medium text-on-surface">{endItem}</span> of{' '}
+                <span className="font-medium text-on-surface">{pagination.total}</span> products
+              </p>
+
+              <div className="flex items-center gap-3 flex-wrap">
+                <div className="w-28">
+                  <Select
+                    size="sm"
+                    value={String(limit)}
+                    onChange={(e) => updateParams({ limit: e.target.value }, { resetPage: true })}
+                    options={LIMIT_OPTIONS}
+                    aria-label="Items per page"
+                  />
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    iconLeft={ChevronLeft}
+                    disabled={!pagination.hasPrevPage || isLoading}
+                    onClick={() => updateParams({ page: page - 1 })}
+                  >
+                    Prev
+                  </Button>
+                  <span className="px-2 text-body-sm text-on-surface-variant tabular-nums whitespace-nowrap">
+                    Page <strong className="text-on-surface">{pagination.page}</strong> of{' '}
+                    <strong className="text-on-surface">{pagination.totalPages}</strong>
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    iconRight={ChevronRight}
+                    disabled={!pagination.hasNextPage || isLoading}
+                    onClick={() => updateParams({ page: page + 1 })}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </Card>
+        </>
+      ) : null}
+
+      {/* Add / Edit Product Slide-Over Drawer */}
+      <ProductFormModal
+        isOpen={isFormOpen}
+        onClose={() => {
+          setIsFormOpen(false);
+          setEditingProduct(null);
+          setFormServerError('');
+        }}
+        onSubmit={handleFormSubmit}
+        categories={categories}
+        initialProduct={editingProduct}
+        isSubmitting={isSubmittingForm}
+        serverError={formServerError}
+      />
+
       {/* Product Details Drawer */}
-      <Drawer
-        isOpen={Boolean(selectedProduct)}
-        onClose={() => setSelectedProduct(null)}
-        title={selectedProduct?.name || 'Product Details'}
-        subtitle={selectedProduct?.sku}
-        badge={selectedProduct && <Badge variant={selectedProduct.status} dot>{selectedProduct.status}</Badge>}
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setSelectedProduct(null)}>
-              Close
-            </Button>
-            <Button 
-              variant="primary" 
-              onClick={() => {
-                const prod = selectedProduct;
-                setSelectedProduct(null);
-                setStockModalProduct(prod);
-              }}
-            >
-              Update Stock
-            </Button>
-          </>
-        }
-      >
-        {selectedProduct && (
-          <div className="space-y-5">
-            <div className="aspect-square w-full rounded-lg bg-surface-container-high border border-border-default flex items-center justify-center text-muted">
-              <Package className="w-16 h-16 stroke-[1.2]" />
-            </div>
+      <ProductDetailDrawer
+        product={detailProduct}
+        isOpen={Boolean(detailProduct)}
+        onClose={() => setDetailProduct(null)}
+        onEdit={handleOpenEdit}
+        onDelete={handleOpenDelete}
+      />
 
-            <div>
-              <span className="font-label-sm text-muted uppercase tracking-wider block">
-                Category
-              </span>
-              <p className="font-body-md font-medium text-on-surface">
-                {selectedProduct.category}
-              </p>
-            </div>
-
-            <div>
-              <span className="font-label-sm text-muted uppercase tracking-wider block">
-                Description
-              </span>
-              <p className="font-body-md text-on-surface-variant mt-0.5">
-                {selectedProduct.description}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 p-3 bg-surface-canvas rounded-lg border border-border-default">
-              <div>
-                <span className="font-label-sm text-muted block">Cost Price</span>
-                <span className="font-tabular-md font-semibold text-on-surface">
-                  ₹{selectedProduct.costPrice.toLocaleString('en-IN')}
-                </span>
-              </div>
-              <div>
-                <span className="font-label-sm text-muted block">Selling Price</span>
-                <span className="font-tabular-md font-semibold text-primary-container">
-                  ₹{selectedProduct.sellingPrice.toLocaleString('en-IN')}
-                </span>
-              </div>
-              <div>
-                <span className="font-label-sm text-muted block">Current Stock</span>
-                <span className="font-tabular-md font-semibold text-on-surface">
-                  {selectedProduct.quantity} units
-                </span>
-              </div>
-              <div>
-                <span className="font-label-sm text-muted block">Reorder Alert</span>
-                <span className="font-tabular-md text-on-surface">
-                  At {selectedProduct.threshold} units
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
-      </Drawer>
-
-      {/* Stock Adjustment Modal */}
-      <Modal
-        isOpen={Boolean(stockModalProduct)}
-        onClose={() => setStockModalProduct(null)}
-        title={`Adjust Stock — ${stockModalProduct?.name || ''}`}
-        description="Record quantity addition or deduction from the shop inventory."
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setStockModalProduct(null)}>
-              Cancel
-            </Button>
-            <Button variant="primary" onClick={handleStockUpdate}>
-              Save Adjustment
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div className="p-3 bg-surface-canvas rounded-lg border border-border-default flex items-center justify-between">
-            <span className="font-label-md text-on-surface">Current Units on Shelf:</span>
-            <span className="font-tabular-md font-bold text-on-surface">
-              {stockModalProduct?.quantity || 0}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            <Button size="sm" variant="primary">Add (+)</Button>
-            <Button size="sm" variant="outline">Remove (-)</Button>
-            <Button size="sm" variant="outline">Set Exact (=)</Button>
-          </div>
-
-          <Input
-            label="Adjustment Units"
-            type="number"
-            value={stockAdjustmentAmount}
-            onChange={(e) => setStockAdjustmentAmount(e.target.value)}
-          />
-
-          <Input
-            label="Reason (Optional)"
-            placeholder="e.g. Shipment invoice #402, damaged piece"
-          />
-        </div>
-      </Modal>
+      {/* Delete Product Confirmation Modal */}
+      <DeleteProductModal
+        product={deletingProduct}
+        isOpen={Boolean(deletingProduct)}
+        onClose={() => {
+          setDeletingProduct(null);
+          setDeleteError('');
+        }}
+        onConfirm={handleConfirmDelete}
+        isDeleting={isDeleting}
+        error={deleteError}
+      />
     </div>
   );
 };
