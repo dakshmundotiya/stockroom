@@ -1,7 +1,8 @@
+const path = require('path');
 const dotenv = require('dotenv');
 
-// Load environment variables before importing app
-dotenv.config();
+// Load server/.env explicitly regardless of current working directory
+dotenv.config({ path: path.resolve(__dirname, '.env') });
 
 const app = require('./app');
 const connectDB = require('./config/db');
