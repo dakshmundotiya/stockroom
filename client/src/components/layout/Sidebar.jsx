@@ -5,6 +5,7 @@ import {
   Package, 
   Tags, 
   AlertTriangle, 
+  History,
   Settings, 
   LogOut,
   X,
@@ -34,6 +35,7 @@ export const Sidebar = ({ isOpen, onClose }) => {
           badge: '12',
           badgeVariant: 'error'
         },
+        { name: 'Stock Ledger', path: '/transactions', icon: History },
       ],
     },
     {

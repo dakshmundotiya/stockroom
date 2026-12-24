@@ -252,11 +252,13 @@ export const ProductFormModal = ({
       nextErrors.sku = 'SKU cannot exceed 64 characters.';
     }
 
-    const qtyNum = Number(form.quantity);
-    if (form.quantity === '' || !Number.isFinite(qtyNum)) {
-      nextErrors.quantity = 'Enter a valid quantity.';
-    } else if (qtyNum < 0 || !Number.isInteger(qtyNum)) {
-      nextErrors.quantity = 'Quantity must be a non-negative whole number.';
+    if (!isEditMode) {
+      const qtyNum = Number(form.quantity);
+      if (form.quantity === '' || !Number.isFinite(qtyNum)) {
+        nextErrors.quantity = 'Enter a valid quantity.';
+      } else if (qtyNum < 0 || !Number.isInteger(qtyNum)) {
+        nextErrors.quantity = 'Quantity must be a non-negative whole number.';
+      }
     }
 
     const costNum = Number(form.costPrice);
@@ -302,7 +304,7 @@ export const ProductFormModal = ({
       name: form.name.trim(),
       category: form.category.trim(),
       sku: form.sku.trim(),
-      quantity: Number(form.quantity),
+      ...(isEditMode ? {} : { quantity: Number(form.quantity) }),
       costPrice: Number(form.costPrice),
       sellingPrice: Number(form.sellingPrice),
       lowStockThreshold: Number(form.lowStockThreshold),
@@ -647,16 +649,21 @@ export const ProductFormModal = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
-              label={isEditMode ? 'Quantity on Hand *' : 'Initial Quantity *'}
+              label={isEditMode ? 'Current Quantity (Locked)' : 'Initial Quantity *'}
               type="number"
               min="0"
               step="1"
               value={form.quantity}
               onChange={handleChange('quantity')}
               error={errors.quantity}
-              disabled={isBusy}
+              helperText={
+                isEditMode
+                  ? 'Use Adjust Stock on Products or Details to change quantity.'
+                  : 'Creates an opening-balance ledger entry if greater than 0.'
+              }
+              disabled={isBusy || isEditMode}
               className="tabular-nums"
-              required
+              required={!isEditMode}
             />
 
             <Input

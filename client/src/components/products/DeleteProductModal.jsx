@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, AlertCircle } from 'lucide-react';
+import { Archive, AlertCircle } from 'lucide-react';
 import Modal from '../common/Modal';
 import Button from '../common/Button';
 
@@ -15,8 +15,8 @@ export const DeleteProductModal = ({
     <Modal
       isOpen={isOpen}
       onClose={() => !isDeleting && onClose()}
-      title="Delete Product"
-      description="This action permanently removes the product from your catalog."
+      title="Archive Product"
+      description="Removes the product from active listings while preserving its audit history."
       size="sm"
       closeOnBackdrop={!isDeleting}
       footer={
@@ -30,7 +30,7 @@ export const DeleteProductModal = ({
             isLoading={isDeleting}
             disabled={isDeleting || !product}
           >
-            Delete Product
+            Archive Product
           </Button>
         </>
       }
@@ -46,17 +46,17 @@ export const DeleteProductModal = ({
           </div>
         )}
 
-        <div className="p-3.5 rounded-lg bg-error-container/30 border border-error/15 flex items-start gap-2.5">
-          <AlertTriangle className="w-5 h-5 text-error shrink-0 mt-0.5" />
+        <div className="p-3.5 rounded-lg bg-surface-canvas border border-border-default flex items-start gap-2.5">
+          <Archive className="w-5 h-5 text-on-surface-variant shrink-0 mt-0.5" />
           <div className="space-y-1 text-body-sm text-on-surface">
             <p>
-              Are you sure you want to delete{' '}
+              Are you sure you want to archive{' '}
               <strong className="font-semibold">{product?.name}</strong>?
             </p>
             <p className="text-on-surface-variant text-label-sm">
               {product?.sku ? `SKU: ${product.sku} · ` : ''}
               Current stock: <span className="tabular-nums font-medium">{product?.quantity ?? 0}</span> units.
-              Any stock transaction logs linked to this product will also be removed.
+              It will no longer appear in active product lists or accept stock adjustments, and all historical stock transactions will be preserved.
             </p>
           </div>
         </div>

@@ -22,13 +22,16 @@ const stockTransactionSchema = new mongoose.Schema(
         },
         {
           validator: function (val) {
-            if (this.transactionType === 'STOCK_ADDED') return val > 0;
+            if (this.transactionType === 'STOCK_ADDED' || this.transactionType === 'OPENING_BALANCE') return val > 0;
             if (this.transactionType === 'STOCK_REMOVED') return val < 0;
             return true;
           },
           message: function () {
             if (this.transactionType === 'STOCK_ADDED') {
               return 'STOCK_ADDED transaction must have a positive changeAmount';
+            }
+            if (this.transactionType === 'OPENING_BALANCE') {
+              return 'OPENING_BALANCE transaction must have a positive changeAmount';
             }
             if (this.transactionType === 'STOCK_REMOVED') {
               return 'STOCK_REMOVED transaction must have a negative changeAmount';
@@ -73,7 +76,7 @@ const stockTransactionSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Transaction type is required'],
       enum: {
-        values: ['STOCK_ADDED', 'STOCK_REMOVED', 'MANUAL_ADJUSTMENT'],
+        values: ['OPENING_BALANCE', 'STOCK_ADDED', 'STOCK_REMOVED', 'MANUAL_ADJUSTMENT'],
         message: '"{VALUE}" is not a recognized transaction type',
       },
     },
@@ -82,6 +85,17 @@ const stockTransactionSchema = new mongoose.Schema(
       trim: true,
       default: '',
       maxlength: [500, 'Reason cannot exceed 500 characters'],
+    },
+    note: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [1000, 'Note cannot exceed 1000 characters'],
+    },
+    performedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
     },
   },
   {
@@ -97,8 +111,10 @@ stockTransactionSchema.pre('validate', function () {
   }
 });
 
-// Optimize retrieval of chronological product audit history
+// Optimize retrieval of chronological product audit history and filtered ledger queries
 stockTransactionSchema.index({ productId: 1, createdAt: -1 });
+stockTransactionSchema.index({ createdAt: -1 });
+stockTransactionSchema.index({ transactionType: 1, createdAt: -1 });
 
 const StockTransaction = mongoose.model('StockTransaction', stockTransactionSchema);
 

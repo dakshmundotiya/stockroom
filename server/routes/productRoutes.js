@@ -8,6 +8,10 @@ const {
   uploadProductImage,
   deleteProductImage,
 } = require('../controllers/productController');
+const {
+  adjustStock,
+  getProductTransactions,
+} = require('../controllers/stockController');
 const { requireAuth } = require('../middleware/authMiddleware');
 const { handleProductImageUpload } = require('../middleware/uploadMiddleware');
 
@@ -23,6 +27,9 @@ router.route('/')
 router.route('/:id/image')
   .post(handleProductImageUpload, uploadProductImage)
   .delete(deleteProductImage);
+
+router.post('/:id/stock', adjustStock);
+router.get('/:id/transactions', getProductTransactions);
 
 router.route('/:id')
   .get(getProductById)

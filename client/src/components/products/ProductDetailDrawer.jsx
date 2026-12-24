@@ -1,13 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { Package, Edit2, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Package, Edit2, Archive, TrendingUp, History, ExternalLink, Loader2 } from 'lucide-react';
 import Drawer from '../common/Drawer';
 import Badge from '../common/Badge';
 import Button from '../common/Button';
+import stockService from '../../services/stockService';
 
 const STATUS_LABELS = {
   'in-stock': 'In Stock',
   'low-stock': 'Low Stock',
   'out-of-stock': 'Out of Stock',
+};
+
+const TYPE_META = {
+  OPENING_BALANCE: { label: 'Opening', variant: 'primary' },
+  STOCK_ADDED: { label: 'Added', variant: 'in-stock' },
+  STOCK_REMOVED: { label: 'Removed', variant: 'out-of-stock' },
+  MANUAL_ADJUSTMENT: { label: 'Set Qty', variant: 'low-stock' },
 };
 
 const formatCurrency = (val) =>
@@ -32,12 +41,49 @@ export const ProductDetailDrawer = ({
   onClose,
   onEdit,
   onDelete,
+  onAdjustStock,
+  historyRefreshKey = 0,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
 
   useEffect(() => {
     setImgFailed(false);
   }, [product?.id, product?.imageUrl]);
+
+  useEffect(() => {
+    if (!isOpen || !product?.id) {
+      setHistory([]);
+      setHistoryError('');
+      return undefined;
+    }
+
+    let cancelled = false;
+    setHistoryLoading(true);
+    setHistoryError('');
+
+    stockService
+      .getProductTransactions(product.id, { page: 1, limit: 10 })
+      .then((res) => {
+        if (!cancelled) {
+          setHistory(Array.isArray(res?.data) ? res.data : []);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setHistoryError(err.response?.data?.message || 'Could not load stock history.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, product?.id, historyRefreshKey]);
 
   const status = product?.stockStatus || 'out-of-stock';
   const statusLabel = STATUS_LABELS[status] || status;
@@ -57,20 +103,27 @@ export const ProductDetailDrawer = ({
       }
       footer={
         product && (
-          <div className="flex items-center justify-between w-full gap-2">
+          <div className="flex items-center justify-between w-full gap-2 flex-wrap">
             <Button
               variant="destructive"
               size="sm"
-              iconLeft={Trash2}
+              iconLeft={Archive}
               onClick={() => onDelete(product)}
             >
-              Delete
+              Archive
             </Button>
 
             <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={onClose}>
-                Close
-              </Button>
+              {onAdjustStock && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  iconLeft={TrendingUp}
+                  onClick={() => onAdjustStock(product)}
+                >
+                  Adjust Stock
+                </Button>
+              )}
               <Button
                 variant="primary"
                 size="sm"
@@ -185,6 +238,72 @@ export const ProductDetailDrawer = ({
                 )}
               </span>
             </div>
+          </div>
+
+          {/* Embedded Immutable Stock History */}
+          <div className="p-3.5 bg-surface-container-lowest rounded-lg border border-border-default space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <History className="w-4 h-4 text-primary-container" />
+                <span className="text-label-sm font-semibold text-on-surface uppercase tracking-wider">
+                  Recent Stock History
+                </span>
+              </div>
+              <Link
+                to={`/transactions?productId=${product.id}`}
+                onClick={onClose}
+                className="inline-flex items-center gap-1 text-label-sm text-primary-container hover:underline"
+              >
+                <span>View all</span>
+                <ExternalLink className="w-3 h-3" />
+              </Link>
+            </div>
+
+            {historyLoading ? (
+              <div className="flex items-center gap-2 py-3 text-body-sm text-muted">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Loading history...</span>
+              </div>
+            ) : historyError ? (
+              <p className="text-label-sm text-error">{historyError}</p>
+            ) : history.length === 0 ? (
+              <p className="text-label-sm text-muted italic">
+                No stock transactions recorded for this product yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-border-default max-h-64 overflow-y-auto pr-1">
+                {history.map((tx) => {
+                  const meta = TYPE_META[tx.transactionType] || { label: tx.transactionType, variant: 'neutral' };
+                  const isPositive = tx.changeAmount > 0;
+                  return (
+                    <div key={tx.id} className="py-2.5 first:pt-0 last:pb-0 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <Badge variant={meta.variant} size="sm">
+                          {meta.label}
+                        </Badge>
+                        <div className="flex items-center gap-2 text-body-sm tabular-nums">
+                          <span className="text-muted">
+                            {tx.previousQuantity} → {tx.newQuantity}
+                          </span>
+                          <span className={`font-semibold ${isPositive ? 'text-[#24583e]' : 'text-error'}`}>
+                            {isPositive ? `+${tx.changeAmount}` : tx.changeAmount}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-label-sm text-on-surface-variant">
+                        <span className="truncate">{tx.reason || '—'}</span>
+                        <span className="text-muted whitespace-nowrap tabular-nums">
+                          {formatDate(tx.createdAt)}
+                        </span>
+                      </div>
+                      {tx.note && (
+                        <p className="text-label-sm text-muted line-clamp-2">{tx.note}</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Timestamps */}

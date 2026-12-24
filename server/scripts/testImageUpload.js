@@ -460,9 +460,20 @@ async function runImageUploadTests() {
     Category.findOne = async () => ({ name: 'Home Décor' });
     Product.findOne = async () => null;
     let createdPayload = null;
-    Product.create = async (payload) => {
+    const origStartSess = mongoose.startSession;
+    const origTxCreate = StockTransaction.create;
+    mongoose.startSession = async () => ({
+      startTransaction() {},
+      commitTransaction: async () => {},
+      abortTransaction: async () => {},
+      endSession() {},
+    });
+    StockTransaction.create = async (docs) => [{ ...docs[0], _id: new mongoose.Types.ObjectId() }];
+    Product.create = async (arg) => {
+      const payload = Array.isArray(arg) ? arg[0] : arg;
       createdPayload = payload;
-      return makeDoc(payload);
+      const doc = makeDoc(payload);
+      return Array.isArray(arg) ? [doc] : doc;
     };
     const injectCreateRes = createMockRes();
     await productController.createProduct(
@@ -479,6 +490,8 @@ async function runImageUploadTests() {
       injectCreateRes,
       () => {}
     );
+    mongoose.startSession = origStartSess;
+    StockTransaction.create = origTxCreate;
     assert(
       injectCreateRes.statusCode === 201 && createdPayload.imagePublicId === null,
       'POST /api/products ignores user-supplied imagePublicId'
@@ -504,22 +517,25 @@ async function runImageUploadTests() {
       'PUT /api/products/:id ignores user-supplied imagePublicId'
     );
 
-    // Deleting a product cleans up its own unshared Cloudinary image
+    // Archiving (soft-deleting) a product preserves its Cloudinary image for audit history
     deletedIds = [];
     cloudinaryConfig.deleteImageAsset = async (pubId) => {
       deletedIds.push(pubId);
       return { result: 'ok' };
     };
+    const origTxCnt = StockTransaction.countDocuments;
+    StockTransaction.countDocuments = async () => 2;
     Product.findById = async () => makeDoc({ imagePublicId: 'stockroom/products/prod_del_1' });
-    StockTransaction.deleteMany = async () => ({ deletedCount: 0 });
-    Product.findByIdAndDelete = async () => makeDoc({ imagePublicId: 'stockroom/products/prod_del_1' });
+    Product.findByIdAndUpdate = async () => makeDoc({ imagePublicId: 'stockroom/products/prod_del_1', isArchived: true });
     const prodDelRes = createMockRes();
     await productController.deleteProduct({ params: { id: productId } }, prodDelRes, () => {});
+    StockTransaction.countDocuments = origTxCnt;
     assert(
       prodDelRes.statusCode === 200 &&
-        prodDelRes.responseData.data.imageCleanup === 'deleted' &&
-        deletedIds[0] === 'stockroom/products/prod_del_1',
-      'Deleting a product cleans up its unshared Cloudinary asset after DB deletion'
+        prodDelRes.responseData.data.isArchived === true &&
+        prodDelRes.responseData.data.preservedTransactionsCount === 2 &&
+        deletedIds.length === 0,
+      'Archiving a product preserves its Cloudinary asset and transaction history'
     );
   } finally {
     process.env.CLOUDINARY_CLOUD_NAME = origEnv.cloud;

@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const { Product, Category, StockTransaction } = require('../models');
 const cloudinaryConfig = require('../config/cloudinary');
+const { runInTransaction } = require('../utils/transaction');
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -159,6 +160,8 @@ const serializeProduct = (doc) => {
     description: obj.description || '',
     imageUrl: obj.imageUrl || null,
     imagePublicId: obj.imagePublicId || null,
+    isArchived: Boolean(obj.isArchived),
+    archivedAt: obj.archivedAt || null,
     stockStatus: obj.stockStatus,
     inventoryCostValue: obj.inventoryCostValue,
     estimatedSellingValue: obj.estimatedSellingValue,
@@ -243,8 +246,8 @@ const getProducts = async (req, res, next) => {
 
     if (!ensureDbConnected(res)) return;
 
-    // Build query filter
-    const filter = {};
+    // Build query filter (exclude archived products by default)
+    const filter = req.query.includeArchived === 'true' ? {} : { isArchived: { $ne: true } };
     const trimmedSearch = typeof search === 'string' ? search.trim() : '';
 
     if (trimmedSearch) {
@@ -325,7 +328,7 @@ const getProductById = async (req, res, next) => {
 
     const product = await Product.findById(id);
 
-    if (!product) {
+    if (!product || (product.isArchived && req.query?.includeArchived !== 'true')) {
       return res.status(404).json({
         success: false,
         error: 'ProductNotFound',
@@ -497,14 +500,59 @@ const createProduct = async (req, res, next) => {
       payload.sku = normalizedSkuValue;
     }
 
-    const product = await Product.create(payload);
+    let product;
+    let openingTransaction = null;
+
+    if (qtyResult.value > 0) {
+      const userId = req.user?._id || req.user?.id || null;
+      const created = await runInTransaction(async (session) => {
+        const [newProduct] = await Product.create([payload], { session });
+        const [tx] = await StockTransaction.create(
+          [
+            {
+              productId: newProduct._id,
+              previousQuantity: 0,
+              changeAmount: qtyResult.value,
+              newQuantity: qtyResult.value,
+              transactionType: 'OPENING_BALANCE',
+              reason: 'Opening balance',
+              note: 'Initial stock recorded on product creation.',
+              performedBy: userId,
+            },
+          ],
+          { session }
+        );
+        return { newProduct, tx };
+      });
+      product = created.newProduct;
+      openingTransaction = created.tx;
+    } else {
+      product = await Product.create(payload);
+    }
 
     res.status(201).json({
       success: true,
       message: `Product "${product.name}" created successfully.`,
       data: serializeProduct(product),
+      ...(openingTransaction && {
+        openingTransaction: {
+          id: String(openingTransaction._id),
+          transactionType: openingTransaction.transactionType,
+          previousQuantity: openingTransaction.previousQuantity,
+          changeAmount: openingTransaction.changeAmount,
+          newQuantity: openingTransaction.newQuantity,
+          reason: openingTransaction.reason,
+        },
+      }),
     });
   } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        success: false,
+        error: error.errorType || 'ProductCreateError',
+        message: error.message,
+      });
+    }
     if (handleDuplicateSkuError(error, res, normalizedSkuValue)) return;
     next(error);
   }
@@ -586,12 +634,14 @@ const updateProduct = async (req, res, next) => {
       }
     }
 
+    // Validate quantity if included (changes are blocked below; stock must go through Stock Adjustments)
+    let requestedQuantity = null;
     if (quantity !== undefined) {
       const qtyResult = parseNonNegativeNumber(quantity, 'Quantity', { integer: true, min: 0 });
       if (qtyResult.error) {
         return res.status(400).json({ success: false, error: 'ValidationError', message: qtyResult.error });
       }
-      setUpdates.quantity = qtyResult.value;
+      requestedQuantity = qtyResult.value;
     }
 
     if (costPrice !== undefined) {
@@ -673,6 +723,23 @@ const updateProduct = async (req, res, next) => {
         success: false,
         error: 'ProductNotFound',
         message: `Product with ID "${id}" was not found.`,
+      });
+    }
+
+    if (existingProduct.isArchived) {
+      return res.status(409).json({
+        success: false,
+        error: 'ProductArchived',
+        message: `Cannot edit archived product "${existingProduct.name}".`,
+      });
+    }
+
+    // Prevent direct quantity edits; all subsequent stock changes must go through Stock Adjustments
+    if (requestedQuantity !== null && requestedQuantity !== existingProduct.quantity) {
+      return res.status(400).json({
+        success: false,
+        error: 'QuantityLockedError',
+        message: 'Product quantity cannot be changed directly from Edit Product. Use Stock Adjustment so every change is recorded in the transaction ledger.',
       });
     }
 
@@ -764,8 +831,8 @@ const updateProduct = async (req, res, next) => {
 
 /**
  * DELETE /api/products/:id
- * Deletes only the requested product and safely removes its own StockTransaction records
- * (using a MongoDB transaction when supported).
+ * Archives (soft-deletes) a product so historical StockTransaction records remain permanently preserved.
+ * Archived products are hidden from active listings and cannot receive new stock adjustments or edits.
  */
 const deleteProduct = async (req, res, next) => {
   try {
@@ -790,103 +857,41 @@ const deleteProduct = async (req, res, next) => {
       });
     }
 
-    let session = null;
-    let isTransactionActive = false;
-
-    if (
-      mongoose.connection &&
-      mongoose.connection.client &&
-      typeof mongoose.connection.client.startSession === 'function'
-    ) {
-      try {
-        session = await mongoose.startSession();
-        session.startTransaction();
-        isTransactionActive = true;
-      } catch (sessionErr) {
-        if (session) {
-          try {
-            session.endSession();
-          } catch {
-            // ignore cleanup error
-          }
-          session = null;
-        }
-        if (isTransactionsUnsupportedError(sessionErr)) {
-          isTransactionActive = false;
-        } else {
-          throw sessionErr;
-        }
-      }
+    if (existingProduct.isArchived) {
+      return res.status(409).json({
+        success: false,
+        error: 'ProductAlreadyArchived',
+        message: `Product "${existingProduct.name}" is already archived.`,
+      });
     }
 
-    let deletedTransactionsCount = 0;
+    const archivedAt = new Date();
+    const archivedProduct = await Product.findByIdAndUpdate(
+      id,
+      { $set: { isArchived: true, archivedAt } },
+      { new: true, runValidators: true }
+    );
 
-    try {
-      const txOptions = isTransactionActive ? { session } : {};
-      const txResult = await StockTransaction.deleteMany({ productId: id }, txOptions);
-      deletedTransactionsCount = txResult?.deletedCount || 0;
-
-      const deletedProduct = await Product.findByIdAndDelete(id, txOptions);
-      if (!deletedProduct) {
-        if (isTransactionActive && session) {
-          await session.abortTransaction();
-        }
-        return res.status(404).json({
-          success: false,
-          error: 'ProductNotFound',
-          message: `Product with ID "${id}" was not found.`,
-        });
-      }
-
-      if (isTransactionActive && session) {
-        await session.commitTransaction();
-      }
-    } catch (deleteError) {
-      if (isTransactionActive && session) {
-        try {
-          await session.abortTransaction();
-        } catch (abortErr) {
-          console.error('Error aborting product delete transaction:', abortErr.message);
-        }
-      }
-      throw deleteError;
-    } finally {
-      if (session) {
-        try {
-          session.endSession();
-        } catch (endErr) {
-          console.error('Error ending product delete session:', endErr.message);
-        }
-      }
+    if (!archivedProduct) {
+      return res.status(404).json({
+        success: false,
+        error: 'ProductNotFound',
+        message: `Product with ID "${id}" was not found.`,
+      });
     }
 
-    // Clean up associated Cloudinary asset strictly after product deletion commits
-    let imageCleanup = 'none';
-    if (existingProduct.imagePublicId) {
-      const shared = await isPublicIdShared(existingProduct.imagePublicId, id);
-      if (shared) {
-        imageCleanup = 'skipped-shared';
-      } else if (cloudinaryConfig.getCloudinaryConfigStatus().configured) {
-        try {
-          await cloudinaryConfig.deleteImageAsset(existingProduct.imagePublicId);
-          imageCleanup = 'deleted';
-        } catch (cleanupErr) {
-          imageCleanup = 'failed';
-          console.error('Warning: Failed to delete Cloudinary asset for deleted product:', cleanupErr.message);
-        }
-      } else {
-        imageCleanup = 'skipped-unconfigured';
-      }
-    }
+    // Preserve all historical StockTransaction entries for audit integrity
+    const preservedTransactionsCount = await StockTransaction.countDocuments({ productId: id });
 
     res.status(200).json({
       success: true,
-      message: `Product "${existingProduct.name}" deleted successfully.`,
+      message: `Product "${existingProduct.name}" archived successfully. Stock history has been preserved.`,
       data: {
         id: String(existingProduct._id),
         name: existingProduct.name,
-        deletedTransactionsCount,
-        imageCleanup,
+        isArchived: true,
+        archivedAt,
+        preservedTransactionsCount,
       },
     });
   } catch (error) {
@@ -936,13 +941,21 @@ const uploadProductImage = async (req, res, next) => {
 
     if (!ensureDbConnected(res)) return;
 
-    // 1. Verify product exists before calling Cloudinary (avoid orphan uploads)
+    // 1. Verify product exists and is active before calling Cloudinary (avoid orphan uploads)
     const existingProduct = await Product.findById(id);
     if (!existingProduct) {
       return res.status(404).json({
         success: false,
         error: 'ProductNotFound',
         message: `Product with ID "${id}" was not found.`,
+      });
+    }
+
+    if (existingProduct.isArchived) {
+      return res.status(409).json({
+        success: false,
+        error: 'ProductArchived',
+        message: `Cannot upload images for archived product "${existingProduct.name}".`,
       });
     }
 
@@ -1061,6 +1074,14 @@ const deleteProductImage = async (req, res, next) => {
         success: false,
         error: 'ProductNotFound',
         message: `Product with ID "${id}" was not found.`,
+      });
+    }
+
+    if (existingProduct.isArchived) {
+      return res.status(409).json({
+        success: false,
+        error: 'ProductArchived',
+        message: `Cannot remove images for archived product "${existingProduct.name}".`,
       });
     }
 

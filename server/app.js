@@ -6,6 +6,7 @@ const { notFound, errorHandler } = require('./middleware/errorMiddleware');
 const authRoutes = require('./routes/authRoutes');
 const categoryRoutes = require('./routes/categoryRoutes');
 const productRoutes = require('./routes/productRoutes');
+const stockRoutes = require('./routes/stockRoutes');
 
 const app = express();
 
@@ -92,6 +93,9 @@ app.use('/api/categories', categoryRoutes);
 
 // Product Catalog Routes
 app.use('/api/products', productRoutes);
+
+// Stock Adjustments & Transaction Ledger Routes
+app.use('/api/stock', stockRoutes);
 
 // Centralized 404 & Error Handling
 app.use(notFound);

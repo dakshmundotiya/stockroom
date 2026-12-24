@@ -342,8 +342,15 @@ async function runProductTests() {
       );
       assert(dupSkuRes.statusCode === 409 && dupSkuRes.responseData.error === 'DuplicateSKU', 'Duplicate SKU (case-insensitive) returns HTTP 409');
 
-      // Create product — MongoDB 11000 race condition caught as 409
+      // Create product — MongoDB 11000 race condition caught as 409 (inside opening-balance transaction)
       Product.findOne = async () => null;
+      const origTxSession1 = mongoose.startSession;
+      mongoose.startSession = async () => ({
+        startTransaction() {},
+        commitTransaction: async () => {},
+        abortTransaction: async () => {},
+        endSession() {},
+      });
       Product.create = async () => {
         const err = new Error('E11000 duplicate key error');
         err.code = 11000;
@@ -359,11 +366,19 @@ async function runProductTests() {
       );
       assert(raceSkuRes.statusCode === 409 && raceSkuRes.responseData.error === 'DuplicateSKU', 'MongoDB 11000 duplicate SKU returns HTTP 409');
 
-      // Create product — valid with blank optional SKU omitted for sparse index safety
+      // Create product — valid with blank optional SKU omitted for sparse index safety + opening balance tx
       let createdPayload = null;
-      Product.create = async (payload) => {
+      let openingTxCreated = null;
+      const origTxCreate = StockTransaction.create;
+      Product.create = async (arg) => {
+        const payload = Array.isArray(arg) ? arg[0] : arg;
         createdPayload = payload;
-        return makeDoc({ ...payload, _id: new mongoose.Types.ObjectId(), createdAt: new Date(), updatedAt: new Date() });
+        const doc = makeDoc({ ...payload, _id: new mongoose.Types.ObjectId(), createdAt: new Date(), updatedAt: new Date() });
+        return Array.isArray(arg) ? [doc] : doc;
+      };
+      StockTransaction.create = async (docs) => {
+        openingTxCreated = docs[0];
+        return [{ ...docs[0], _id: new mongoose.Types.ObjectId() }];
       };
       const createRes = createMockRes();
       await productController.createProduct(
@@ -382,10 +397,19 @@ async function runProductTests() {
         createRes,
         () => {}
       );
+      StockTransaction.create = origTxCreate;
+      mongoose.startSession = origTxSession1;
       assert(createRes.statusCode === 201 && createRes.responseData.success === true, 'Valid product creation returns HTTP 201');
       assert(createdPayload.category === 'Home Décor', 'Category normalized to canonical name from Category collection');
       assert(!Object.prototype.hasOwnProperty.call(createdPayload, 'sku'), 'Blank SKU omitted so sparse unique index skips it');
       assert(createRes.responseData.data.stockStatus === 'in-stock', 'Created product includes virtual stockStatus');
+      assert(
+        openingTxCreated &&
+          openingTxCreated.transactionType === 'OPENING_BALANCE' &&
+          openingTxCreated.previousQuantity === 0 &&
+          openingTxCreated.newQuantity === 10,
+        'Opening-balance StockTransaction created atomically when initial quantity > 0'
+      );
 
       // Update product — missing product returns 404
       Product.findById = async () => null;
@@ -447,37 +471,24 @@ async function runProductTests() {
       await productController.deleteProduct({ params: { id: '507f1f77bcf86cd799439099' } }, missingDelRes, () => {});
       assert(missingDelRes.statusCode === 404, 'Deleting missing product returns 404');
 
-      // Delete product — transactional deletion of target product and its own StockTransactions
-      let txStarted = false;
-      let txCommitted = false;
-      let txEnded = false;
-      let deletedTxFilter = null;
-      let deletedProdId = null;
-      const mockSession = {
-        startTransaction: () => { txStarted = true; },
-        commitTransaction: async () => { txCommitted = true; },
-        abortTransaction: async () => {},
-        endSession: () => { txEnded = true; },
-      };
-
-      mongoose.connection.client = { startSession: () => {} };
-      mongoose.startSession = async () => mockSession;
+      // Delete product — soft-deletes (archives) and preserves StockTransaction audit history
+      let archiveUpdate = null;
+      const origTxCount = StockTransaction.countDocuments;
+      const origFindByIdAndUpdate = Product.findByIdAndUpdate;
       Product.findById = async () => sampleDocs[0];
-      StockTransaction.deleteMany = async (filter, opts) => {
-        deletedTxFilter = { filter, hasSession: opts?.session === mockSession };
-        return { deletedCount: 3 };
+      Product.findByIdAndUpdate = async (id, update) => {
+        archiveUpdate = { id, update };
+        return makeDoc({ ...sampleDocs[0].toObject(), isArchived: true, archivedAt: update.$set.archivedAt });
       };
-      Product.findByIdAndDelete = async (id, opts) => {
-        deletedProdId = { id, hasSession: opts?.session === mockSession };
-        return sampleDocs[0];
-      };
+      StockTransaction.countDocuments = async () => 3;
 
       const delRes = createMockRes();
       await productController.deleteProduct({ params: { id: '507f1f77bcf86cd799439011' } }, delRes, () => {});
-      assert(delRes.statusCode === 200 && delRes.responseData.data.deletedTransactionsCount === 3, 'Deleting product returns 200 with removed transaction count');
-      assert(deletedTxFilter && deletedTxFilter.filter.productId === '507f1f77bcf86cd799439011' && deletedTxFilter.hasSession, 'Only target product StockTransactions deleted inside transaction');
-      assert(deletedProdId && deletedProdId.id === '507f1f77bcf86cd799439011' && deletedProdId.hasSession, 'Only target product deleted inside transaction');
-      assert(txStarted && txCommitted && txEnded, 'Delete transaction starts, commits, and closes cleanly');
+      Product.findByIdAndUpdate = origFindByIdAndUpdate;
+      StockTransaction.countDocuments = origTxCount;
+      assert(delRes.statusCode === 200 && delRes.responseData.data.isArchived === true, 'Deleting product archives it safely (soft delete)');
+      assert(delRes.responseData.data.preservedTransactionsCount === 3, 'Archiving product preserves historical StockTransaction records');
+      assert(archiveUpdate && archiveUpdate.update.$set.isArchived === true && Boolean(archiveUpdate.update.$set.archivedAt), 'Sets isArchived=true and archivedAt timestamp');
     } finally {
       Category.findOne = origCategoryFindOne;
       Product.find = origProductFind;

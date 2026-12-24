@@ -8,7 +8,8 @@ import {
   Package,
   Eye,
   Edit2,
-  Trash2,
+  Archive,
+  TrendingUp,
   AlertCircle,
   RotateCw,
   X,
@@ -26,9 +27,11 @@ import { TableRowSkeleton, Skeleton } from '../components/common/Skeleton';
 import ProductFormModal from '../components/products/ProductFormModal';
 import ProductDetailDrawer from '../components/products/ProductDetailDrawer';
 import DeleteProductModal from '../components/products/DeleteProductModal';
+import StockAdjustModal from '../components/products/StockAdjustModal';
 import { useToast } from '../context/ToastContext';
 import productService from '../services/productService';
 import categoryService from '../services/categoryService';
+import stockService from '../services/stockService';
 
 const STATUS_LABELS = {
   'in-stock': 'In Stock',
@@ -141,6 +144,11 @@ export const ProductsPage = () => {
   const [deletingProduct, setDeletingProduct] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+
+  const [adjustingProduct, setAdjustingProduct] = useState(null);
+  const [isAdjustingStock, setIsAdjustingStock] = useState(false);
+  const [adjustError, setAdjustError] = useState('');
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
 
   const updateParams = useCallback(
     (updates, { resetPage = false } = {}) => {
@@ -429,14 +437,58 @@ export const ProductsPage = () => {
     }
   };
 
-  // Open Delete confirmation modal
+  // Open Delete / Archive confirmation modal
   const handleOpenDelete = (product) => {
     setDetailProduct(null);
     setDeletingProduct(product);
     setDeleteError('');
   };
 
-  // Confirm Delete Product
+  // Open Stock Adjustment modal
+  const handleOpenAdjust = (product) => {
+    setAdjustingProduct(product);
+    setAdjustError('');
+  };
+
+  // Submit atomic stock adjustment
+  const handleAdjustSubmit = async (productId, payload) => {
+    if (isAdjustingStock || !productId) return;
+    setAdjustError('');
+
+    try {
+      setIsAdjustingStock(true);
+      const res = await stockService.adjustStock(productId, payload);
+      const updated = res?.data?.product;
+
+      if (updated) {
+        setDetailProduct((prev) => (prev && prev.id === productId ? updated : prev));
+        setEditingProduct((prev) => (prev && prev.id === productId ? updated : prev));
+      }
+
+      setHistoryRefreshKey((k) => k + 1);
+      setAdjustingProduct(null);
+
+      addToast({
+        type: 'success',
+        title: 'Stock Adjusted',
+        message: res?.message || 'Inventory quantity updated and logged.',
+      });
+
+      await loadProducts();
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Failed to adjust stock.';
+      setAdjustError(msg);
+      addToast({
+        type: 'error',
+        title: 'Adjustment Failed',
+        message: msg,
+      });
+    } finally {
+      setIsAdjustingStock(false);
+    }
+  };
+
+  // Confirm Archive Product (preserves historical stock transactions)
   const handleConfirmDelete = async () => {
     if (!deletingProduct || isDeleting) return;
     setDeleteError('');
@@ -446,8 +498,8 @@ export const ProductsPage = () => {
       const res = await productService.deleteProduct(deletingProduct.id);
       addToast({
         type: 'success',
-        title: 'Product Deleted',
-        message: res?.message || `Deleted "${deletingProduct.name}" successfully.`,
+        title: 'Product Archived',
+        message: res?.message || `Archived "${deletingProduct.name}". Stock history preserved.`,
       });
       setDeletingProduct(null);
 
@@ -458,11 +510,11 @@ export const ProductsPage = () => {
         await Promise.all([loadProducts(), loadCategories()]);
       }
     } catch (err) {
-      const msg = err.response?.data?.message || 'Failed to delete product.';
+      const msg = err.response?.data?.message || 'Failed to archive product.';
       setDeleteError(msg);
       addToast({
         type: 'error',
-        title: 'Delete Failed',
+        title: 'Archive Failed',
         message: msg,
       });
     } finally {
@@ -782,6 +834,15 @@ export const ProductsPage = () => {
                           <Button
                             size="sm"
                             variant="ghost"
+                            onClick={() => handleOpenAdjust(p)}
+                            title="Adjust Stock"
+                            aria-label={`Adjust stock for ${p.name}`}
+                          >
+                            <TrendingUp className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
                             onClick={() => setDetailProduct(p)}
                             title="View Details"
                             aria-label={`View ${p.name}`}
@@ -802,10 +863,10 @@ export const ProductsPage = () => {
                             variant="ghost"
                             className="text-muted hover:text-error"
                             onClick={() => handleOpenDelete(p)}
-                            title="Delete Product"
-                            aria-label={`Delete ${p.name}`}
+                            title="Archive Product"
+                            aria-label={`Archive ${p.name}`}
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Archive className="w-3.5 h-3.5" />
                           </Button>
                         </div>
                       </TableCell>
@@ -884,6 +945,15 @@ export const ProductsPage = () => {
                         <Button
                           size="sm"
                           variant="ghost"
+                          onClick={() => handleOpenAdjust(p)}
+                          iconLeft={TrendingUp}
+                          className="h-7 px-2"
+                        >
+                          Stock
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
                           onClick={() => handleOpenEdit(p)}
                           iconLeft={Edit2}
                           className="h-7 px-2"
@@ -894,11 +964,11 @@ export const ProductsPage = () => {
                           size="sm"
                           variant="ghost"
                           onClick={() => handleOpenDelete(p)}
-                          title="Delete Product"
-                          aria-label={`Delete ${p.name}`}
+                          title="Archive Product"
+                          aria-label={`Archive ${p.name}`}
                           className="h-7 px-2 text-muted hover:text-error"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Archive className="w-3.5 h-3.5" />
                         </Button>
                       </div>
                     </div>
@@ -984,9 +1054,24 @@ export const ProductsPage = () => {
         onClose={() => setDetailProduct(null)}
         onEdit={handleOpenEdit}
         onDelete={handleOpenDelete}
+        onAdjustStock={handleOpenAdjust}
+        historyRefreshKey={historyRefreshKey}
       />
 
-      {/* Delete Product Confirmation Modal */}
+      {/* Stock Adjustment Modal */}
+      <StockAdjustModal
+        product={adjustingProduct}
+        isOpen={Boolean(adjustingProduct)}
+        onClose={() => {
+          setAdjustingProduct(null);
+          setAdjustError('');
+        }}
+        onSubmit={handleAdjustSubmit}
+        isSubmitting={isAdjustingStock}
+        serverError={adjustError}
+      />
+
+      {/* Archive Product Confirmation Modal */}
       <DeleteProductModal
         product={deletingProduct}
         isOpen={Boolean(deletingProduct)}

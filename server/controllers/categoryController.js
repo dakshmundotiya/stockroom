@@ -44,8 +44,9 @@ const getCategories = async (req, res, next) => {
     // 1. Fetch categories sorted alphabetically by name
     const categories = await Category.find().sort({ name: 1 }).lean();
 
-    // 2. Aggregate active product counts grouped by category name
+    // 2. Aggregate active (non-archived) product counts grouped by category name
     const counts = await Product.aggregate([
+      { $match: { isArchived: { $ne: true } } },
       { $group: { _id: '$category', count: { $sum: 1 } } },
     ]);
 
@@ -111,7 +112,7 @@ const getCategoryById = async (req, res, next) => {
       });
     }
 
-    const productCount = await Product.countDocuments({ category: category.name });
+    const productCount = await Product.countDocuments({ category: category.name, isArchived: { $ne: true } });
 
     res.status(200).json({
       success: true,
@@ -464,7 +465,7 @@ const updateCategory = async (req, res, next) => {
       }
     }
 
-    const productCount = await Product.countDocuments({ category: category.name });
+    const productCount = await Product.countDocuments({ category: category.name, isArchived: { $ne: true } });
 
     res.status(200).json({
       success: true,
@@ -519,7 +520,7 @@ const deleteCategory = async (req, res, next) => {
     }
 
     // Referential integrity guard: Check if active products use this category
-    const productCount = await Product.countDocuments({ category: category.name });
+    const productCount = await Product.countDocuments({ category: category.name, isArchived: { $ne: true } });
 
     if (productCount > 0) {
       return res.status(409).json({

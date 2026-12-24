@@ -71,6 +71,15 @@ const productSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    isArchived: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    archivedAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,

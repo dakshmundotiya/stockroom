@@ -27,6 +27,8 @@ export const Topbar = ({ onToggleSidebar, onQuickAdd }) => {
         return 'Categories';
       case '/low-stock':
         return 'Low Stock Alerts';
+      case '/transactions':
+        return 'Stock Ledger';
       case '/settings':
         return 'Settings';
       default:
