@@ -13,6 +13,7 @@ import Drawer from '../common/Drawer';
 import Button from '../common/Button';
 import Input from '../common/Input';
 import Select from '../common/Select';
+import { useInventory } from '../../context/InventoryContext';
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
@@ -80,6 +81,7 @@ export const ProductFormModal = ({
   serverError = '',
 }) => {
   const isEditMode = Boolean(initialProduct);
+  const { settings } = useInventory();
   const fileInputRef = useRef(null);
 
   const [form, setForm] = useState(INITIAL_FORM);
@@ -115,6 +117,7 @@ export const ProductFormModal = ({
       setForm({
         ...INITIAL_FORM,
         category: categories[0]?.name || '',
+        lowStockThreshold: String(settings?.defaultLowStockThreshold ?? 5),
       });
       setShowUrlOption(false);
     }

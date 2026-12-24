@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Package, Edit2, Archive, TrendingUp, History, ExternalLink, Loader2 } from 'lucide-react';
+import { Package, Edit2, Archive, RotateCcw, TrendingUp, History, ExternalLink, Loader2 } from 'lucide-react';
 import Drawer from '../common/Drawer';
 import Badge from '../common/Badge';
 import Button from '../common/Button';
@@ -42,6 +42,7 @@ export const ProductDetailDrawer = ({
   onEdit,
   onDelete,
   onAdjustStock,
+  onRestore,
   historyRefreshKey = 0,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
@@ -85,6 +86,7 @@ export const ProductDetailDrawer = ({
     };
   }, [isOpen, product?.id, historyRefreshKey]);
 
+  const isArchived = Boolean(product?.isArchived);
   const status = product?.stockStatus || 'out-of-stock';
   const statusLabel = STATUS_LABELS[status] || status;
 
@@ -96,44 +98,66 @@ export const ProductDetailDrawer = ({
       subtitle={product?.sku ? `SKU: ${product.sku}` : 'No SKU assigned'}
       badge={
         product && (
-          <Badge variant={status} dot>
-            {statusLabel}
-          </Badge>
+          isArchived ? (
+            <Badge variant="secondary">Archived</Badge>
+          ) : (
+            <Badge variant={status} dot>
+              {statusLabel}
+            </Badge>
+          )
         )
       }
       footer={
         product && (
-          <div className="flex items-center justify-between w-full gap-2 flex-wrap">
-            <Button
-              variant="destructive"
-              size="sm"
-              iconLeft={Archive}
-              onClick={() => onDelete(product)}
-            >
-              Archive
-            </Button>
-
-            <div className="flex items-center gap-2">
-              {onAdjustStock && (
+          isArchived ? (
+            <div className="flex items-center justify-end w-full gap-2">
+              <Button variant="outline" size="sm" onClick={onClose}>
+                Close
+              </Button>
+              {onRestore && (
                 <Button
-                  variant="outline"
+                  variant="primary"
                   size="sm"
-                  iconLeft={TrendingUp}
-                  onClick={() => onAdjustStock(product)}
+                  iconLeft={RotateCcw}
+                  onClick={() => onRestore(product)}
                 >
-                  Adjust Stock
+                  Restore Product
                 </Button>
               )}
-              <Button
-                variant="primary"
-                size="sm"
-                iconLeft={Edit2}
-                onClick={() => onEdit(product)}
-              >
-                Edit Product
-              </Button>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center justify-between w-full gap-2 flex-wrap">
+              <Button
+                variant="destructive"
+                size="sm"
+                iconLeft={Archive}
+                onClick={() => onDelete(product)}
+              >
+                Archive
+              </Button>
+
+              <div className="flex items-center gap-2">
+                {onAdjustStock && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    iconLeft={TrendingUp}
+                    onClick={() => onAdjustStock(product)}
+                  >
+                    Adjust Stock
+                  </Button>
+                )}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  iconLeft={Edit2}
+                  onClick={() => onEdit(product)}
+                >
+                  Edit Product
+                </Button>
+              </div>
+            </div>
+          )
         )
       }
     >

@@ -265,6 +265,48 @@ export const ProductsPage = () => {
     loadProducts();
   }, [loadProducts]);
 
+  // Listen for Quick Add / restore events dispatched from Topbar or Archived page
+  useEffect(() => {
+    const onUpdated = () => {
+      loadProducts();
+      loadCategories();
+    };
+    window.addEventListener('stockroom:products-updated', onUpdated);
+    return () => window.removeEventListener('stockroom:products-updated', onUpdated);
+  }, [loadProducts, loadCategories]);
+
+  // Support deep-linking to a product detail drawer via ?productId=... (from global search / Low Stock)
+  const linkedProductId = searchParams.get('productId');
+  useEffect(() => {
+    if (!linkedProductId) return undefined;
+    let cancelled = false;
+    productService
+      .getProductById(linkedProductId)
+      .then((res) => {
+        if (!cancelled && res?.data) {
+          setDetailProduct(res.data);
+        }
+      })
+      .catch(() => {
+        // Ignore missing/archived deep link quietly
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSearchParams(
+            (prev) => {
+              const next = new URLSearchParams(prev);
+              next.delete('productId');
+              return next;
+            },
+            { replace: true }
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [linkedProductId, setSearchParams]);
+
   const hasActiveFilters = Boolean(
     urlSearch ||
       categoryFilter !== 'all' ||

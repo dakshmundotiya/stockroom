@@ -44,10 +44,18 @@ export const productService = {
   },
 
   /**
-   * Delete a product by ID
+   * Archive (soft-delete) a product by ID
    */
   async deleteProduct(id) {
     const response = await api.delete(`/products/${id}`);
+    return response.data;
+  },
+
+  /**
+   * Restore an archived product (validates category integrity & SKU uniqueness)
+   */
+  async restoreProduct(id) {
+    const response = await api.post(`/products/${id}/restore`);
     return response.data;
   },
 

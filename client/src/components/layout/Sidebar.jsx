@@ -6,6 +6,7 @@ import {
   Tags, 
   AlertTriangle, 
   History,
+  Archive,
   Settings, 
   LogOut,
   X,
@@ -42,6 +43,7 @@ export const Sidebar = ({ isOpen, onClose }) => {
           badgeVariant: 'error'
         },
         { name: 'Stock Ledger', path: '/transactions', icon: History },
+        { name: 'Archived', path: '/archived', icon: Archive },
       ],
     },
     {

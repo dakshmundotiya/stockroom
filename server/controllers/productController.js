@@ -246,8 +246,13 @@ const getProducts = async (req, res, next) => {
 
     if (!ensureDbConnected(res)) return;
 
-    // Build query filter (exclude archived products by default)
-    const filter = req.query.includeArchived === 'true' ? {} : { isArchived: { $ne: true } };
+    // Build query filter (exclude archived products by default; support archivedOnly and includeArchived)
+    let filter = { isArchived: { $ne: true } };
+    if (req.query.archivedOnly === 'true') {
+      filter = { isArchived: true };
+    } else if (req.query.includeArchived === 'true') {
+      filter = {};
+    }
     const trimmedSearch = typeof search === 'string' ? search.trim() : '';
 
     if (trimmedSearch) {
@@ -255,6 +260,7 @@ const getProducts = async (req, res, next) => {
       filter.$or = [
         { name: regex },
         { sku: regex },
+        { category: regex },
       ];
     }
 
@@ -1144,12 +1150,106 @@ const deleteProductImage = async (req, res, next) => {
   }
 };
 
+/**
+ * POST /api/products/:id/restore
+ * Safely restores an archived product after verifying category integrity and SKU uniqueness.
+ * Never alters historical StockTransaction records.
+ */
+const restoreProduct = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: 'InvalidIdError',
+        message: `Invalid product ID format: "${id}".`,
+      });
+    }
+
+    if (!ensureDbConnected(res)) return;
+
+    const existingProduct = await Product.findById(id);
+    if (!existingProduct) {
+      return res.status(404).json({
+        success: false,
+        error: 'ProductNotFound',
+        message: `Product with ID "${id}" was not found.`,
+      });
+    }
+
+    if (!existingProduct.isArchived) {
+      return res.status(409).json({
+        success: false,
+        error: 'ProductNotArchived',
+        message: `Product "${existingProduct.name}" is already active.`,
+      });
+    }
+
+    // 1. Category integrity check
+    const validCategory = await findCategoryByName(existingProduct.category);
+    if (!validCategory) {
+      return res.status(409).json({
+        success: false,
+        error: 'CategoryMissing',
+        message: `Cannot restore "${existingProduct.name}" because category "${existingProduct.category}" no longer exists. Recreate that category first.`,
+      });
+    }
+
+    // 2. SKU uniqueness check
+    if (existingProduct.sku) {
+      const skuConflict = await Product.findOne({
+        _id: { $ne: id },
+        sku: existingProduct.sku,
+      });
+      if (skuConflict) {
+        return res.status(409).json({
+          success: false,
+          error: 'DuplicateSKU',
+          message: `Cannot restore "${existingProduct.name}" because SKU "${existingProduct.sku}" is already used by another product.`,
+        });
+      }
+    }
+
+    // 3. Restore safely preserving image, quantity, and all historical stock transactions
+    const restoredProduct = await Product.findByIdAndUpdate(
+      id,
+      {
+        $set: {
+          isArchived: false,
+          archivedAt: null,
+          category: validCategory.name,
+        },
+      },
+      { new: true, runValidators: true }
+    );
+
+    if (!restoredProduct) {
+      return res.status(404).json({
+        success: false,
+        error: 'ProductNotFound',
+        message: `Product with ID "${id}" was not found.`,
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: `Product "${restoredProduct.name}" restored successfully.`,
+      data: serializeProduct(restoredProduct),
+    });
+  } catch (error) {
+    if (handleDuplicateSkuError(error, res)) return;
+    next(error);
+  }
+};
+
 module.exports = {
   getProducts,
   getProductById,
   createProduct,
   updateProduct,
   deleteProduct,
+  restoreProduct,
   uploadProductImage,
   deleteProductImage,
   // Export helpers for targeted unit tests

@@ -5,6 +5,7 @@ const {
   createProduct,
   updateProduct,
   deleteProduct,
+  restoreProduct,
   uploadProductImage,
   deleteProductImage,
 } = require('../controllers/productController');
@@ -29,6 +30,7 @@ router.route('/:id/image')
   .delete(deleteProductImage);
 
 router.post('/:id/stock', adjustStock);
+router.post('/:id/restore', restoreProduct);
 router.get('/:id/transactions', getProductTransactions);
 
 router.route('/:id')
