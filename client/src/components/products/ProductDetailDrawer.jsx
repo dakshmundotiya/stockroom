@@ -18,6 +18,7 @@ const TYPE_META = {
   STOCK_ADDED: { label: 'Added', variant: 'in-stock' },
   STOCK_REMOVED: { label: 'Removed', variant: 'out-of-stock' },
   MANUAL_ADJUSTMENT: { label: 'Set Qty', variant: 'low-stock' },
+  SALE: { label: 'Sale', variant: 'out-of-stock' },
 };
 
 const formatDate = (val) => {

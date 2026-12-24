@@ -3,6 +3,8 @@ const Category = require('./Category');
 const Product = require('./Product');
 const StockTransaction = require('./StockTransaction');
 const Settings = require('./Settings');
+const Counter = require('./Counter');
+const Sale = require('./Sale');
 
 module.exports = {
   User,
@@ -10,4 +12,6 @@ module.exports = {
   Product,
   StockTransaction,
   Settings,
+  Counter,
+  Sale,
 };

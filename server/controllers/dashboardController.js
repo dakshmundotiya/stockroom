@@ -5,6 +5,7 @@ const {
   serializeProduct,
   serializeTransaction,
 } = require('./stockController');
+const { computeSalesSummary } = require('./saleController');
 
 const DEFAULT_LOW_STOCK_THRESHOLD = 5;
 
@@ -111,7 +112,7 @@ const getDashboardOverview = async (req, res, next) => {
       },
     };
 
-    const [summary, recentProductDocs, alertProductDocs, recentTxDocs] = await Promise.all([
+    const [summary, recentProductDocs, alertProductDocs, recentTxDocs, salesSummary] = await Promise.all([
       computeActiveInventorySummary(),
       Product.find(activeFilter).sort({ createdAt: -1, _id: -1 }).limit(5),
       Product.find(lowOrOutFilter).sort({ quantity: 1, name: 1 }).limit(6),
@@ -120,6 +121,7 @@ const getDashboardOverview = async (req, res, next) => {
         .limit(8)
         .populate('productId', 'name sku category isArchived')
         .populate('performedBy', 'username email'),
+      computeSalesSummary(),
     ]);
 
     const categoryDistribution = await computeCategoryDistribution(summary.totalStockUnits);
@@ -134,6 +136,12 @@ const getDashboardOverview = async (req, res, next) => {
       success: true,
       data: {
         summary,
+        salesSummary: {
+          todaySalesTotal: salesSummary.todaySalesTotal,
+          todaySalesCount: salesSummary.todaySalesCount,
+          todayUnitsSold: salesSummary.todayUnitsSold,
+        },
+        recentSales: salesSummary.recentSales,
         stockDistribution,
         categoryDistribution,
         recentProducts: recentProductDocs.map(serializeProduct),

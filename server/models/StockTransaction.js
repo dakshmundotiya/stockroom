@@ -23,7 +23,7 @@ const stockTransactionSchema = new mongoose.Schema(
         {
           validator: function (val) {
             if (this.transactionType === 'STOCK_ADDED' || this.transactionType === 'OPENING_BALANCE') return val > 0;
-            if (this.transactionType === 'STOCK_REMOVED') return val < 0;
+            if (this.transactionType === 'STOCK_REMOVED' || this.transactionType === 'SALE') return val < 0;
             return true;
           },
           message: function () {
@@ -35,6 +35,9 @@ const stockTransactionSchema = new mongoose.Schema(
             }
             if (this.transactionType === 'STOCK_REMOVED') {
               return 'STOCK_REMOVED transaction must have a negative changeAmount';
+            }
+            if (this.transactionType === 'SALE') {
+              return 'SALE transaction must have a negative changeAmount';
             }
             return 'Invalid changeAmount for transaction type';
           },
@@ -76,9 +79,24 @@ const stockTransactionSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Transaction type is required'],
       enum: {
-        values: ['OPENING_BALANCE', 'STOCK_ADDED', 'STOCK_REMOVED', 'MANUAL_ADJUSTMENT'],
+        values: ['OPENING_BALANCE', 'STOCK_ADDED', 'STOCK_REMOVED', 'MANUAL_ADJUSTMENT', 'SALE'],
         message: '"{VALUE}" is not a recognized transaction type',
       },
+    },
+    referenceType: {
+      type: String,
+      enum: ['SALE', null],
+      default: null,
+    },
+    saleId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Sale',
+      default: null,
+    },
+    invoiceNumber: {
+      type: String,
+      trim: true,
+      default: null,
     },
     reason: {
       type: String,
@@ -104,9 +122,13 @@ const stockTransactionSchema = new mongoose.Schema(
   }
 );
 
-// Normalize sign for STOCK_REMOVED if caller provided positive change magnitude (e.g. removed 5 units)
+// Normalize sign for STOCK_REMOVED / SALE if caller provided positive change magnitude
 stockTransactionSchema.pre('validate', function () {
-  if (this.transactionType === 'STOCK_REMOVED' && typeof this.changeAmount === 'number' && this.changeAmount > 0) {
+  if (
+    (this.transactionType === 'STOCK_REMOVED' || this.transactionType === 'SALE') &&
+    typeof this.changeAmount === 'number' &&
+    this.changeAmount > 0
+  ) {
     this.changeAmount = -this.changeAmount;
   }
 });

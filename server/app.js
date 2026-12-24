@@ -9,6 +9,7 @@ const productRoutes = require('./routes/productRoutes');
 const stockRoutes = require('./routes/stockRoutes');
 const dashboardRoutes = require('./routes/dashboardRoutes');
 const settingsRoutes = require('./routes/settingsRoutes');
+const saleRoutes = require('./routes/saleRoutes');
 
 const app = express();
 
@@ -104,6 +105,9 @@ app.use('/api/dashboard', dashboardRoutes);
 
 // Store & Owner Settings Routes
 app.use('/api/settings', settingsRoutes);
+
+// Sales & Billing (POS) Routes
+app.use('/api/sales', saleRoutes);
 
 // Centralized 404 & Error Handling
 app.use(notFound);

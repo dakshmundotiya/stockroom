@@ -10,7 +10,9 @@ import {
   Settings, 
   LogOut,
   X,
-  Store
+  Store,
+  ShoppingCart,
+  Receipt
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useInventory } from '../../context/InventoryContext';
@@ -46,6 +48,13 @@ export const Sidebar = ({ isOpen, onClose }) => {
         },
         { name: 'Stock Ledger', path: '/transactions', icon: History },
         { name: 'Archived', path: '/archived', icon: Archive },
+      ],
+    },
+    {
+      section: 'Sales & Billing',
+      items: [
+        { name: 'POS', path: '/pos', icon: ShoppingCart },
+        { name: 'Sales', path: '/sales', icon: Receipt },
       ],
     },
     {

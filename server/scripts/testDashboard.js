@@ -7,7 +7,7 @@ process.env.JWT_EXPIRES_IN = '1h';
 process.env.COOKIE_NAME = 'stockroom_token';
 
 const app = require('../app');
-const { Product, StockTransaction } = require('../models');
+const { Product, StockTransaction, Sale } = require('../models');
 const dashboardController = require('../controllers/dashboardController');
 const stockController = require('../controllers/stockController');
 
@@ -70,6 +70,8 @@ async function runDashboardTests() {
   const origProdAggregate = Product.aggregate;
   const origProdFind = Product.find;
   const origTxFind = StockTransaction.find;
+  const origSaleAggregate = Sale.aggregate;
+  const origSaleFind = Sale.find;
 
   try {
     // -------------------------------------------------------------
@@ -249,6 +251,33 @@ async function runDashboardTests() {
       },
     });
 
+    Sale.aggregate = async () => [
+      { _id: null, todaySalesTotal: 2400, todaySalesCount: 2, todayUnitsSold: 3 },
+    ];
+    Sale.find = () => ({
+      sort() { return this; },
+      limit() { return this; },
+      populate() { return this; },
+      then(resolve) {
+        resolve([
+          {
+            _id: new mongoose.Types.ObjectId(),
+            invoiceNumber: 'INV-20261224-0001',
+            items: [{ productId: new mongoose.Types.ObjectId(), name: 'Brass Lamp', quantity: 2, unitPrice: 1200, unitCost: 600, lineTotal: 2400, lineCost: 1200 }],
+            subtotal: 2400,
+            discount: 0,
+            total: 2400,
+            paymentMethod: 'UPI',
+            paymentStatus: 'PAID',
+            status: 'COMPLETED',
+            customerName: 'Asha',
+            saleDate: new Date('2026-12-24T09:00:00Z'),
+            createdAt: new Date('2026-12-24T09:00:00Z'),
+          },
+        ]);
+      },
+    });
+
     capturedPipelines = [];
     Product.aggregate = async (pipeline) => {
       capturedPipelines.push(pipeline);
@@ -307,11 +336,20 @@ async function runDashboardTests() {
       capturedPipelines.every((p) => p[0].$match.isArchived.$ne === true),
       'Every dashboard aggregation excludes archived products'
     );
+    assert(
+      ov.salesSummary?.todaySalesTotal === 2400 &&
+        ov.salesSummary?.todaySalesCount === 2 &&
+        ov.recentSales?.length === 1 &&
+        ov.recentSales[0].invoiceNumber === 'INV-20261224-0001',
+      'Overview includes today sales revenue summary and recent sales feed'
+    );
   } finally {
     Object.defineProperty(mongoose.connection, 'readyState', { value: origReadyState, configurable: true });
     Product.aggregate = origProdAggregate;
     Product.find = origProdFind;
     StockTransaction.find = origTxFind;
+    Sale.aggregate = origSaleAggregate;
+    Sale.find = origSaleFind;
     server.close();
   }
 

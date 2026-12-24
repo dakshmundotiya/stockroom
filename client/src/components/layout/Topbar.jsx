@@ -43,6 +43,10 @@ export const Topbar = ({ onToggleSidebar, onQuickAdd }) => {
       case '/':
       case '/overview':
         return 'Overview';
+      case '/pos':
+        return 'Point of Sale';
+      case '/sales':
+        return 'Sales';
       case '/products':
         return 'Products';
       case '/categories':

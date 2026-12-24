@@ -13,6 +13,8 @@ import {
   ChevronRight,
   History,
   Plus,
+  ShoppingCart,
+  Receipt,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -53,6 +55,7 @@ const TX_LABELS = {
   STOCK_ADDED: { label: 'Added', variant: 'in-stock' },
   STOCK_REMOVED: { label: 'Removed', variant: 'out-of-stock' },
   MANUAL_ADJUSTMENT: { label: 'Set Qty', variant: 'low-stock' },
+  SALE: { label: 'Sale', variant: 'out-of-stock' },
 };
 
 const formatDateTime = (val) => {
@@ -167,6 +170,8 @@ export const DashboardPage = () => {
   }, [loadDashboard]);
 
   const summary = overview?.summary;
+  const salesSummary = overview?.salesSummary;
+  const recentSales = overview?.recentSales || [];
   const stockDistribution = overview?.stockDistribution || [];
   const categoryDistribution = overview?.categoryDistribution || [];
   const recentProducts = overview?.recentProducts || [];
@@ -245,7 +250,8 @@ export const DashboardPage = () => {
           ))}
         </div>
       ) : summary ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {/* Total Products */}
           <Card hoverable className="p-4 flex flex-col justify-between">
             <div className="flex items-center justify-between">
@@ -384,6 +390,75 @@ export const DashboardPage = () => {
               </Link>
             </div>
           </Card>
+          </div>
+
+          {/* Today's Sales Revenue (explicitly separate from inventory value & potential margin) */}
+          {salesSummary && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <Card hoverable className="p-4 flex flex-col justify-between">
+                <div className="flex items-center justify-between">
+                  <span className="text-label-sm uppercase tracking-wider text-muted font-medium">
+                    Today's Sales Revenue
+                  </span>
+                  <Receipt className="w-4 h-4 text-primary-container" />
+                </div>
+                <div className="mt-3 flex items-baseline gap-2 flex-wrap">
+                  <span className="text-headline-xl font-semibold text-primary-container tabular-nums">
+                    {formatCurrency(salesSummary.todaySalesTotal)}
+                  </span>
+                  <Badge variant="neutral" size="sm" className="tabular-nums">
+                    {salesSummary.todaySalesCount} {salesSummary.todaySalesCount === 1 ? 'sale' : 'sales'}
+                  </Badge>
+                </div>
+                <div className="mt-3 pt-2.5 border-t border-border-default flex items-center justify-between text-label-sm text-muted">
+                  <span>Gross sales revenue — not profit</span>
+                  <Link to="/pos" className="text-primary-container hover:underline font-medium inline-flex items-center gap-1">
+                    <ShoppingCart className="w-3 h-3" />
+                    Open POS
+                  </Link>
+                </div>
+              </Card>
+
+              <Card className="lg:col-span-2 flex flex-col">
+                <CardHeader>
+                  <CardTitle>Recent Sales</CardTitle>
+                  <Link to="/sales" className="text-label-sm text-primary-container hover:underline flex items-center gap-0.5">
+                    View all sales <ChevronRight className="w-3.5 h-3.5" />
+                  </Link>
+                </CardHeader>
+                <CardContent className="p-0 flex-1">
+                  {recentSales.length === 0 ? (
+                    <p className="p-4 text-body-sm text-muted italic">
+                      No completed sales yet. Open POS to record your first sale.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-border-default">
+                      {recentSales.slice(0, 4).map((sale) => (
+                        <div key={sale.id} className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-surface-canvas transition-colors">
+                          <div className="min-w-0">
+                            <p className="font-mono text-body-sm font-medium text-on-surface truncate">
+                              {sale.invoiceNumber}
+                            </p>
+                            <p className="text-label-sm text-muted truncate">
+                              {sale.customerName || 'Walk-in Customer'} • {sale.paymentMethod} • {sale.itemCount} {sale.itemCount === 1 ? 'unit' : 'units'}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="text-body-sm font-semibold text-primary-container tabular-nums">
+                              {formatCurrency(sale.total)}
+                            </p>
+                            <p className="text-label-sm text-muted tabular-nums">
+                              {formatDateTime(sale.saleDate || sale.createdAt)}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          )}
         </div>
       ) : null}
 
