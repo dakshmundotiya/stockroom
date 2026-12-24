@@ -50,6 +50,29 @@ export const productService = {
     const response = await api.delete(`/products/${id}`);
     return response.data;
   },
+
+  /**
+   * Upload or replace a product image via Cloudinary (multipart/form-data)
+   */
+  async uploadProductImage(id, file, onUploadProgress) {
+    const formData = new FormData();
+    formData.append('image', file);
+    const response = await api.post(`/products/${id}/image`, formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+      onUploadProgress,
+    });
+    return response.data;
+  },
+
+  /**
+   * Remove a product's image and clean up its Cloudinary asset
+   */
+  async deleteProductImage(id) {
+    const response = await api.delete(`/products/${id}/image`);
+    return response.data;
+  },
 };
 
 export default productService;

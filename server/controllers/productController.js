@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const { Product, Category, StockTransaction } = require('../models');
+const cloudinaryConfig = require('../config/cloudinary');
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -445,7 +446,7 @@ const createProduct = async (req, res, next) => {
       }
     }
 
-    // Validate optional image metadata (Cloudinary upload pipeline arrives in Phase 9)
+    // Validate optional image URL (never trust client-supplied imagePublicId — only server uploads set it)
     const imageUrlResult = validateImageUrl(imageUrl);
     if (imageUrlResult.error) {
       return res.status(400).json({
@@ -455,7 +456,6 @@ const createProduct = async (req, res, next) => {
       });
     }
     const cleanImageUrl = imageUrlResult.value ?? null;
-    const cleanImagePublicId = typeof imagePublicId === 'string' && imagePublicId.trim() ? imagePublicId.trim() : null;
 
     if (!ensureDbConnected(res)) return;
 
@@ -490,7 +490,7 @@ const createProduct = async (req, res, next) => {
       lowStockThreshold: thresholdResult.value,
       description: cleanDescription,
       imageUrl: cleanImageUrl,
-      imagePublicId: cleanImagePublicId,
+      imagePublicId: null,
     };
 
     if (normalizedSkuValue !== undefined) {
@@ -637,32 +637,21 @@ const updateProduct = async (req, res, next) => {
       setUpdates.description = cleanDescription;
     }
 
-    // Image handling: preserve existing unless explicitly removed or replaced
+    // Image URL handling: never trust client-supplied imagePublicId (only server upload endpoint sets it).
+    // For deleting Cloudinary-managed images, use DELETE /api/products/:id/image.
     if (removeImage === true) {
       setUpdates.imageUrl = null;
       setUpdates.imagePublicId = null;
-    } else {
-      if (imageUrl !== undefined) {
-        const imageUrlResult = validateImageUrl(imageUrl);
-        if (imageUrlResult.error) {
-          return res.status(400).json({
-            success: false,
-            error: 'ValidationError',
-            message: imageUrlResult.error,
-          });
-        }
-        setUpdates.imageUrl = imageUrlResult.value;
+    } else if (imageUrl !== undefined) {
+      const imageUrlResult = validateImageUrl(imageUrl);
+      if (imageUrlResult.error) {
+        return res.status(400).json({
+          success: false,
+          error: 'ValidationError',
+          message: imageUrlResult.error,
+        });
       }
-      if (imagePublicId !== undefined) {
-        if (imagePublicId !== null && typeof imagePublicId !== 'string') {
-          return res.status(400).json({
-            success: false,
-            error: 'ValidationError',
-            message: 'Image public ID must be a string or null.',
-          });
-        }
-        setUpdates.imagePublicId = imagePublicId && imagePublicId.trim() ? imagePublicId.trim() : null;
-      }
+      setUpdates.imageUrl = imageUrlResult.value;
     }
 
     if (category !== undefined) {
@@ -871,6 +860,25 @@ const deleteProduct = async (req, res, next) => {
       }
     }
 
+    // Clean up associated Cloudinary asset strictly after product deletion commits
+    let imageCleanup = 'none';
+    if (existingProduct.imagePublicId) {
+      const shared = await isPublicIdShared(existingProduct.imagePublicId, id);
+      if (shared) {
+        imageCleanup = 'skipped-shared';
+      } else if (cloudinaryConfig.getCloudinaryConfigStatus().configured) {
+        try {
+          await cloudinaryConfig.deleteImageAsset(existingProduct.imagePublicId);
+          imageCleanup = 'deleted';
+        } catch (cleanupErr) {
+          imageCleanup = 'failed';
+          console.error('Warning: Failed to delete Cloudinary asset for deleted product:', cleanupErr.message);
+        }
+      } else {
+        imageCleanup = 'skipped-unconfigured';
+      }
+    }
+
     res.status(200).json({
       success: true,
       message: `Product "${existingProduct.name}" deleted successfully.`,
@@ -878,7 +886,237 @@ const deleteProduct = async (req, res, next) => {
         id: String(existingProduct._id),
         name: existingProduct.name,
         deletedTransactionsCount,
+        imageCleanup,
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Check whether any other product references the given Cloudinary public ID.
+ * Prevents deleting an image asset belonging to another product.
+ */
+const isPublicIdShared = async (publicId, excludeProductId) => {
+  if (!publicId) return false;
+  const count = await Product.countDocuments({
+    _id: { $ne: excludeProductId },
+    imagePublicId: publicId,
+  });
+  return count > 0;
+};
+
+/**
+ * POST /api/products/:id/image
+ * Securely uploads (or replaces) a product image in Cloudinary.
+ * Order: validate -> verify product -> upload new -> update DB -> delete old asset.
+ */
+const uploadProductImage = async (req, res, next) => {
+  let newlyUploaded = null;
+
+  try {
+    const { id } = req.params;
+
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: 'InvalidIdError',
+        message: `Invalid product ID format: "${id}".`,
+      });
+    }
+
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({
+        success: false,
+        error: 'MissingImageFile',
+        message: 'Please attach an image file using the "image" field.',
+      });
+    }
+
+    if (!ensureDbConnected(res)) return;
+
+    // 1. Verify product exists before calling Cloudinary (avoid orphan uploads)
+    const existingProduct = await Product.findById(id);
+    if (!existingProduct) {
+      return res.status(404).json({
+        success: false,
+        error: 'ProductNotFound',
+        message: `Product with ID "${id}" was not found.`,
+      });
+    }
+
+    // 2. Validate Cloudinary configuration before upload
+    const configStatus = cloudinaryConfig.ensureCloudinaryConfigured();
+    if (!configStatus.ok) {
+      return res.status(503).json({
+        success: false,
+        error: 'CloudinaryNotConfigured',
+        message: configStatus.message,
+      });
+    }
+
+    const oldPublicId = existingProduct.imagePublicId || null;
+
+    // 3. Upload new validated image buffer to Cloudinary
+    try {
+      newlyUploaded = await cloudinaryConfig.uploadImageBuffer(req.file.buffer, { productId: id });
+    } catch (uploadError) {
+      return res.status(uploadError.code === 'CLOUDINARY_NOT_CONFIGURED' ? 503 : 502).json({
+        success: false,
+        error: uploadError.code || 'CloudinaryUploadError',
+        message: uploadError.message || 'Failed to upload image to Cloudinary.',
+      });
+    }
+
+    // 4. Update product document in MongoDB
+    let updatedProduct;
+    try {
+      updatedProduct = await Product.findByIdAndUpdate(
+        id,
+        {
+          $set: {
+            imageUrl: newlyUploaded.secureUrl,
+            imagePublicId: newlyUploaded.publicId,
+          },
+        },
+        { new: true, runValidators: true }
+      );
+    } catch (dbError) {
+      // Best-effort rollback: delete the newly uploaded Cloudinary asset, keep old image intact
+      try {
+        await cloudinaryConfig.deleteImageAsset(newlyUploaded.publicId);
+      } catch (rollbackErr) {
+        console.error('Warning: Failed to clean up orphaned Cloudinary upload after DB failure:', rollbackErr.message);
+      }
+      return next(dbError);
+    }
+
+    if (!updatedProduct) {
+      // Product was removed concurrently while uploading; clean up newly uploaded asset
+      try {
+        await cloudinaryConfig.deleteImageAsset(newlyUploaded.publicId);
+      } catch (rollbackErr) {
+        console.error('Warning: Failed to clean up orphaned Cloudinary upload for missing product:', rollbackErr.message);
+      }
+      return res.status(404).json({
+        success: false,
+        error: 'ProductNotFound',
+        message: `Product with ID "${id}" was not found.`,
+      });
+    }
+
+    // 5. Only after DB update succeeds, delete previous Cloudinary image (if unshared)
+    let previousImageCleanup = 'none';
+    if (oldPublicId && oldPublicId !== newlyUploaded.publicId) {
+      const shared = await isPublicIdShared(oldPublicId, id);
+      if (shared) {
+        previousImageCleanup = 'skipped-shared';
+      } else {
+        try {
+          await cloudinaryConfig.deleteImageAsset(oldPublicId);
+          previousImageCleanup = 'deleted';
+        } catch (cleanupErr) {
+          previousImageCleanup = 'failed';
+          console.error('Warning: Previous Cloudinary image cleanup failed after replacement:', cleanupErr.message);
+        }
+      }
+    }
+
+    res.status(200).json({
+      success: true,
+      message: oldPublicId
+        ? 'Product image replaced successfully.'
+        : 'Product image uploaded successfully.',
+      data: serializeProduct(updatedProduct),
+      replacedPreviousImage: Boolean(oldPublicId),
+      previousImageCleanup,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * DELETE /api/products/:id/image
+ * Removes a product's image safely: updates MongoDB first, then deletes the Cloudinary asset if unshared.
+ */
+const deleteProductImage = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: 'InvalidIdError',
+        message: `Invalid product ID format: "${id}".`,
+      });
+    }
+
+    if (!ensureDbConnected(res)) return;
+
+    const existingProduct = await Product.findById(id);
+    if (!existingProduct) {
+      return res.status(404).json({
+        success: false,
+        error: 'ProductNotFound',
+        message: `Product with ID "${id}" was not found.`,
+      });
+    }
+
+    const oldPublicId = existingProduct.imagePublicId || null;
+
+    if (!existingProduct.imageUrl && !oldPublicId) {
+      return res.status(200).json({
+        success: true,
+        message: 'Product does not have an image to remove.',
+        data: serializeProduct(existingProduct),
+        cloudinaryCleanup: 'none',
+      });
+    }
+
+    // 1. Update database first so the product never references a deleted asset
+    const updatedProduct = await Product.findByIdAndUpdate(
+      id,
+      { $set: { imageUrl: null, imagePublicId: null } },
+      { new: true, runValidators: true }
+    );
+
+    if (!updatedProduct) {
+      return res.status(404).json({
+        success: false,
+        error: 'ProductNotFound',
+        message: `Product with ID "${id}" was not found.`,
+      });
+    }
+
+    // 2. Delete Cloudinary asset only if it is not referenced by another product
+    let cloudinaryCleanup = 'none';
+    if (oldPublicId) {
+      const shared = await isPublicIdShared(oldPublicId, id);
+      if (shared) {
+        cloudinaryCleanup = 'skipped-shared';
+      } else if (!cloudinaryConfig.getCloudinaryConfigStatus().configured) {
+        cloudinaryCleanup = 'skipped-unconfigured';
+      } else {
+        try {
+          await cloudinaryConfig.deleteImageAsset(oldPublicId);
+          cloudinaryCleanup = 'deleted';
+        } catch (cleanupErr) {
+          cloudinaryCleanup = 'failed';
+          console.error('Warning: Cloudinary image deletion failed after clearing product record:', cleanupErr.message);
+        }
+      }
+    }
+
+    res.status(200).json({
+      success: true,
+      message:
+        cloudinaryCleanup === 'failed'
+          ? 'Image removed from product, but remote Cloudinary cleanup failed.'
+          : 'Product image removed successfully.',
+      data: serializeProduct(updatedProduct),
+      cloudinaryCleanup,
     });
   } catch (error) {
     next(error);
@@ -891,7 +1129,10 @@ module.exports = {
   createProduct,
   updateProduct,
   deleteProduct,
+  uploadProductImage,
+  deleteProductImage,
   // Export helpers for targeted unit tests
   serializeProduct,
   getSortSpec,
+  isPublicIdShared,
 };

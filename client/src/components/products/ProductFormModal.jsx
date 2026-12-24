@@ -1,9 +1,22 @@
-import React, { useState, useEffect } from 'react';
-import { Package, AlertCircle, ImageOff, Trash2, Info } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Package,
+  AlertCircle,
+  ImageOff,
+  Trash2,
+  Upload,
+  RefreshCw,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
 import Drawer from '../common/Drawer';
 import Button from '../common/Button';
 import Input from '../common/Input';
 import Select from '../common/Select';
+
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
 
 const INITIAL_FORM = {
   name: '',
@@ -30,24 +43,58 @@ const isValidHttpUrl = (value) => {
 };
 
 /**
- * Reusable Add / Edit Product Slide-Over Drawer
- * Note: Cloudinary binary upload pipeline is scheduled for Phase 9 once credentials are configured.
+ * Validate selected image file before uploading
+ */
+const validateImageFile = (file) => {
+  if (!file) return 'Please select an image file.';
+  const mime = String(file.type || '').toLowerCase();
+  const name = String(file.name || '').toLowerCase();
+  const hasAllowedExt = ALLOWED_EXTENSIONS.some((ext) => name.endsWith(ext));
+
+  if (!ALLOWED_MIME_TYPES.includes(mime) || !hasAllowedExt) {
+    return 'Unsupported format. Please choose a JPG, JPEG, PNG, or WebP image.';
+  }
+  if (file.size === 0) {
+    return 'Selected file is empty.';
+  }
+  if (file.size > MAX_FILE_SIZE_BYTES) {
+    return `File is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed size is 5 MB.`;
+  }
+  return null;
+};
+
+/**
+ * Reusable Add / Edit Product Slide-Over Drawer with secure Cloudinary image upload.
  */
 export const ProductFormModal = ({
   isOpen,
   onClose,
   onSubmit,
+  onUploadImage,
+  onRemoveImage,
   categories = [],
   initialProduct = null,
   isSubmitting = false,
+  isUploadingImage = false,
+  uploadProgress = 0,
   serverError = '',
 }) => {
   const isEditMode = Boolean(initialProduct);
+  const fileInputRef = useRef(null);
+
   const [form, setForm] = useState(INITIAL_FORM);
   const [errors, setErrors] = useState({});
-  const [removeImage, setRemoveImage] = useState(false);
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [selectedPreviewUrl, setSelectedPreviewUrl] = useState('');
+  const [fileError, setFileError] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
+  const [removeExistingUrl, setRemoveExistingUrl] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
+  const [showUrlOption, setShowUrlOption] = useState(false);
 
+  const isBusy = isSubmitting || isUploadingImage;
+
+  // Initialize form state when drawer opens or target product changes
   useEffect(() => {
     if (!isOpen) return;
 
@@ -63,24 +110,48 @@ export const ProductFormModal = ({
         description: initialProduct.description || '',
         imageUrl: initialProduct.imageUrl || '',
       });
+      setShowUrlOption(Boolean(initialProduct.imageUrl && !initialProduct.imagePublicId));
     } else {
       setForm({
         ...INITIAL_FORM,
         category: categories[0]?.name || '',
       });
+      setShowUrlOption(false);
     }
 
     setErrors({});
-    setRemoveImage(false);
+    setSelectedFile(null);
+    setFileError('');
+    setIsDragging(false);
+    setRemoveExistingUrl(false);
     setPreviewFailed(false);
-  }, [isOpen, initialProduct, categories]);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }, [isOpen, initialProduct?.id, initialProduct?.imageUrl, initialProduct?.imagePublicId, categories]);
+
+  // Create and clean up object URL for local file preview
+  useEffect(() => {
+    if (!selectedFile) {
+      setSelectedPreviewUrl('');
+      return undefined;
+    }
+    const objectUrl = URL.createObjectURL(selectedFile);
+    setSelectedPreviewUrl(objectUrl);
+    setPreviewFailed(false);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [selectedFile]);
 
   const handleChange = (field) => (e) => {
     const value = e.target.value;
     setForm((prev) => ({ ...prev, [field]: value }));
     if (field === 'imageUrl') {
-      setRemoveImage(false);
+      setRemoveExistingUrl(false);
       setPreviewFailed(false);
+      if (value.trim()) {
+        setSelectedFile(null);
+        setFileError('');
+      }
     }
     if (errors[field]) {
       setErrors((prev) => {
@@ -91,9 +162,73 @@ export const ProductFormModal = ({
     }
   };
 
-  const handleRemoveImage = () => {
+  const handleFileSelection = (file) => {
+    if (isBusy || !file) return;
+    setFileError('');
+    const validationError = validateImageFile(file);
+    if (validationError) {
+      setFileError(validationError);
+      setSelectedFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    setSelectedFile(file);
+    setRemoveExistingUrl(false);
+    setPreviewFailed(false);
+  };
+
+  const handleFileInputChange = (e) => {
+    const file = e.target.files?.[0];
+    if (file) handleFileSelection(file);
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (isBusy) return;
+    const file = e.dataTransfer?.files?.[0];
+    if (file) handleFileSelection(file);
+  };
+
+  const handleClearSelectedFile = () => {
+    setSelectedFile(null);
+    setFileError('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleImmediateUpload = async () => {
+    if (!isEditMode || !selectedFile || !onUploadImage || isBusy) return;
+    setFileError('');
+    const ok = await onUploadImage(initialProduct.id, selectedFile);
+    if (ok) {
+      setSelectedFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleRemoveImage = async () => {
+    if (isBusy) return;
+    setFileError('');
+
+    // If only a local un-uploaded file was staged, simply clear it
+    if (selectedFile) {
+      handleClearSelectedFile();
+      return;
+    }
+
+    // If editing an existing persisted image, call DELETE /api/products/:id/image
+    if (isEditMode && initialProduct?.imageUrl && onRemoveImage) {
+      const ok = await onRemoveImage(initialProduct.id);
+      if (ok) {
+        setForm((prev) => ({ ...prev, imageUrl: '' }));
+        setRemoveExistingUrl(true);
+      }
+      return;
+    }
+
     setForm((prev) => ({ ...prev, imageUrl: '' }));
-    setRemoveImage(true);
+    setRemoveExistingUrl(true);
     setPreviewFailed(false);
   };
 
@@ -150,7 +285,7 @@ export const ProductFormModal = ({
     }
 
     const trimmedUrl = form.imageUrl.trim();
-    if (trimmedUrl && !isValidHttpUrl(trimmedUrl)) {
+    if (!selectedFile && trimmedUrl && !isValidHttpUrl(trimmedUrl)) {
       nextErrors.imageUrl = 'Enter a valid URL starting with http:// or https://.';
     }
 
@@ -160,7 +295,7 @@ export const ProductFormModal = ({
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (isBusy) return;
     if (!validate()) return;
 
     const payload = {
@@ -175,23 +310,23 @@ export const ProductFormModal = ({
     };
 
     const trimmedUrl = form.imageUrl.trim();
-    if (isEditMode) {
-      if (removeImage) {
-        payload.removeImage = true;
-      } else if (trimmedUrl !== (initialProduct.imageUrl || '')) {
-        payload.imageUrl = trimmedUrl || null;
-        if (!trimmedUrl) {
-          payload.imagePublicId = null;
+    if (!selectedFile) {
+      if (isEditMode) {
+        if (removeExistingUrl) {
+          payload.removeImage = true;
+        } else if (trimmedUrl !== (initialProduct.imageUrl || '')) {
+          payload.imageUrl = trimmedUrl || null;
         }
+      } else if (trimmedUrl) {
+        payload.imageUrl = trimmedUrl;
       }
-      if (initialProduct.updatedAt) {
-        payload.updatedAt = initialProduct.updatedAt;
-      }
-    } else if (trimmedUrl) {
-      payload.imageUrl = trimmedUrl;
     }
 
-    onSubmit(payload);
+    if (isEditMode && initialProduct.updatedAt) {
+      payload.updatedAt = initialProduct.updatedAt;
+    }
+
+    onSubmit(payload, selectedFile);
   };
 
   const categoryOptions = [
@@ -201,7 +336,6 @@ export const ProductFormModal = ({
     ...categories.map((cat) => ({ value: cat.name, label: cat.name })),
   ];
 
-  // Preserve current category option even if category list is still refreshing
   if (
     isEditMode &&
     form.category &&
@@ -220,12 +354,19 @@ export const ProductFormModal = ({
     parsedCost >= 0 &&
     parsedSell >= 0;
   const unitMargin = hasValidPrices ? parsedSell - parsedCost : null;
-  const showPreview = !removeImage && form.imageUrl.trim() && isValidHttpUrl(form.imageUrl.trim());
+
+  const activePreviewSrc = selectedPreviewUrl
+    ? selectedPreviewUrl
+    : !removeExistingUrl && form.imageUrl.trim() && isValidHttpUrl(form.imageUrl.trim())
+    ? form.imageUrl.trim()
+    : '';
+
+  const hasAnyImage = Boolean(activePreviewSrc);
 
   return (
     <Drawer
       isOpen={isOpen}
-      onClose={() => !isSubmitting && onClose()}
+      onClose={() => !isBusy && onClose()}
       title={isEditMode ? 'Edit Product' : 'Add Product'}
       subtitle={
         isEditMode
@@ -238,7 +379,7 @@ export const ProductFormModal = ({
           <Button
             variant="outline"
             onClick={onClose}
-            disabled={isSubmitting}
+            disabled={isBusy}
           >
             Cancel
           </Button>
@@ -246,8 +387,8 @@ export const ProductFormModal = ({
             variant="primary"
             type="submit"
             form="product-form"
-            isLoading={isSubmitting}
-            disabled={isSubmitting || categories.length === 0}
+            isLoading={isSubmitting || (isUploadingImage && !isEditMode)}
+            disabled={isBusy || categories.length === 0}
           >
             {isEditMode ? 'Save Changes' : 'Create Product'}
           </Button>
@@ -265,57 +406,157 @@ export const ProductFormModal = ({
           </div>
         )}
 
-        {/* Product Image Section */}
+        {/* Product Image Upload Section */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-label-sm font-semibold text-on-surface uppercase tracking-wider">
               Product Image
             </span>
-            {showPreview && (
+            {hasAnyImage && (
               <button
                 type="button"
                 onClick={handleRemoveImage}
-                disabled={isSubmitting}
+                disabled={isBusy}
                 className="inline-flex items-center gap-1 text-label-sm text-error hover:underline cursor-pointer disabled:opacity-50"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                Remove image
+                {selectedFile ? 'Cancel selection' : 'Remove image'}
               </button>
             )}
           </div>
 
-          <div className="flex items-start gap-3">
-            <div className="w-20 h-20 rounded-lg bg-surface-container-high border border-border-default flex items-center justify-center overflow-hidden shrink-0 text-muted">
-              {showPreview && !previewFailed ? (
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+            onChange={handleFileInputChange}
+            disabled={isBusy}
+            className="hidden"
+            aria-label="Choose product image"
+          />
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-start gap-3">
+            {/* Preview Box */}
+            <div className="w-24 h-24 rounded-lg bg-surface-container-high border border-border-default flex items-center justify-center overflow-hidden shrink-0 text-muted">
+              {hasAnyImage && !previewFailed ? (
                 <img
-                  src={form.imageUrl.trim()}
+                  src={activePreviewSrc}
                   alt={form.name || 'Product preview'}
                   className="w-full h-full object-cover"
                   onError={() => setPreviewFailed(true)}
                 />
-              ) : showPreview && previewFailed ? (
+              ) : hasAnyImage && previewFailed ? (
                 <ImageOff className="w-6 h-6 stroke-[1.5]" />
               ) : (
                 <Package className="w-6 h-6 stroke-[1.5]" />
               )}
             </div>
 
+            {/* Dropzone & Controls */}
             <div className="flex-1 min-w-0 space-y-2">
-              <Input
-                label="Image URL (Optional)"
-                type="url"
-                placeholder="https://example.com/product-photo.jpg"
-                value={form.imageUrl}
-                onChange={handleChange('imageUrl')}
-                error={errors.imageUrl}
-                disabled={isSubmitting}
-              />
-              <p className="text-label-sm text-muted flex items-start gap-1.5 leading-snug">
-                <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-primary-container" />
-                <span>
-                  Direct file upload activates once Cloudinary credentials are configured in Phase 9.
-                </span>
-              </p>
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (!isBusy) setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={handleDrop}
+                onClick={() => !isBusy && fileInputRef.current?.click()}
+                role="button"
+                tabIndex={isBusy ? -1 : 0}
+                onKeyDown={(e) => {
+                  if (!isBusy && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                className={`p-3 rounded-lg border border-dashed text-center transition-colors ${
+                  isBusy
+                    ? 'opacity-60 cursor-not-allowed border-border-default bg-surface-recessed'
+                    : isDragging
+                    ? 'border-primary-container bg-[#ebf3ee] cursor-pointer'
+                    : 'border-border-default hover:border-primary-container bg-surface-canvas cursor-pointer'
+                }`}
+              >
+                <div className="flex flex-col items-center gap-1">
+                  <Upload className="w-4 h-4 text-primary-container" />
+                  <p className="text-body-sm text-on-surface font-medium">
+                    {selectedFile
+                      ? selectedFile.name
+                      : hasAnyImage
+                      ? 'Click or drag to replace image'
+                      : 'Click or drag an image here'}
+                  </p>
+                  <p className="text-label-sm text-muted">
+                    {selectedFile
+                      ? `${(selectedFile.size / 1024).toFixed(0)} KB · Ready to upload`
+                      : 'JPG, JPEG, PNG, or WebP · Max 5 MB'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Action Buttons for Staged File */}
+              {selectedFile && isEditMode && (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    iconLeft={initialProduct?.imageUrl ? RefreshCw : Upload}
+                    isLoading={isUploadingImage}
+                    disabled={isBusy}
+                    onClick={handleImmediateUpload}
+                  >
+                    {initialProduct?.imageUrl ? 'Replace Image Now' : 'Upload Image Now'}
+                  </Button>
+                </div>
+              )}
+
+              {/* Upload Progress Bar */}
+              {isUploadingImage && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-label-sm text-on-surface-variant">
+                    <span>Uploading image...</span>
+                    <span className="tabular-nums font-medium">{uploadProgress}%</span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+                    <div
+                      className="h-full bg-primary-container transition-all duration-150"
+                      style={{ width: `${Math.max(5, Math.min(100, uploadProgress))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* File Validation / Upload Error */}
+              {fileError && (
+                <p role="alert" className="text-label-sm text-error flex items-start gap-1">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{fileError}</span>
+                </p>
+              )}
+
+              {/* Optional URL Fallback Toggle */}
+              <button
+                type="button"
+                onClick={() => setShowUrlOption((prev) => !prev)}
+                className="inline-flex items-center gap-1 text-label-sm text-on-surface-variant hover:text-on-surface cursor-pointer"
+              >
+                {showUrlOption ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                <span>Use image URL instead</span>
+              </button>
+
+              {showUrlOption && (
+                <Input
+                  type="url"
+                  size="sm"
+                  placeholder="https://example.com/product-photo.jpg"
+                  value={form.imageUrl}
+                  onChange={handleChange('imageUrl')}
+                  error={errors.imageUrl}
+                  disabled={isBusy}
+                />
+              )}
             </div>
           </div>
         </div>
@@ -334,7 +575,7 @@ export const ProductFormModal = ({
             value={form.name}
             onChange={handleChange('name')}
             error={errors.name}
-            disabled={isSubmitting}
+            disabled={isBusy}
             maxLength={120}
             required
           />
@@ -346,7 +587,7 @@ export const ProductFormModal = ({
               onChange={handleChange('category')}
               options={categoryOptions}
               error={errors.category}
-              disabled={isSubmitting || categories.length === 0}
+              disabled={isBusy || categories.length === 0}
               required
             />
 
@@ -357,7 +598,7 @@ export const ProductFormModal = ({
               onChange={handleChange('sku')}
               error={errors.sku}
               helperText="Auto-uppercased. Leave blank if unused."
-              disabled={isSubmitting}
+              disabled={isBusy}
               maxLength={64}
             />
           </div>
@@ -374,7 +615,7 @@ export const ProductFormModal = ({
               rows={3}
               value={form.description}
               onChange={handleChange('description')}
-              disabled={isSubmitting}
+              disabled={isBusy}
               maxLength={2000}
               placeholder="Material, dimensions, finish, or care notes..."
               className={`w-full px-3 py-2 rounded bg-surface-container-lowest border text-body-md text-on-surface placeholder:text-muted focus:outline-none focus:ring-1 transition-colors disabled:opacity-50 disabled:bg-surface-recessed ${
@@ -413,7 +654,7 @@ export const ProductFormModal = ({
               value={form.quantity}
               onChange={handleChange('quantity')}
               error={errors.quantity}
-              disabled={isSubmitting}
+              disabled={isBusy}
               className="tabular-nums"
               required
             />
@@ -427,7 +668,7 @@ export const ProductFormModal = ({
               onChange={handleChange('lowStockThreshold')}
               error={errors.lowStockThreshold}
               helperText="Alert triggers at or below this count."
-              disabled={isSubmitting}
+              disabled={isBusy}
               className="tabular-nums"
               required
             />
@@ -452,7 +693,7 @@ export const ProductFormModal = ({
               value={form.costPrice}
               onChange={handleChange('costPrice')}
               error={errors.costPrice}
-              disabled={isSubmitting}
+              disabled={isBusy}
               className="tabular-nums"
               required
             />
@@ -466,7 +707,7 @@ export const ProductFormModal = ({
               value={form.sellingPrice}
               onChange={handleChange('sellingPrice')}
               error={errors.sellingPrice}
-              disabled={isSubmitting}
+              disabled={isBusy}
               className="tabular-nums"
               required
             />

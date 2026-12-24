@@ -132,6 +132,8 @@ export const ProductsPage = () => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
   const [isSubmittingForm, setIsSubmittingForm] = useState(false);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [formServerError, setFormServerError] = useState('');
 
   const [detailProduct, setDetailProduct] = useState(null);
@@ -293,15 +295,95 @@ export const ProductsPage = () => {
     setIsFormOpen(true);
   };
 
-  // Submit Add / Edit Product
-  const handleFormSubmit = async (payload) => {
-    if (isSubmittingForm) return;
+  // Upload or replace a product image via Cloudinary
+  const handleUploadImage = async (productId, file) => {
+    if (isUploadingImage || !productId || !file) return false;
+    setFormServerError('');
+    setUploadProgress(0);
+
+    try {
+      setIsUploadingImage(true);
+      const res = await productService.uploadProductImage(productId, file, (evt) => {
+        if (evt.total) {
+          setUploadProgress(Math.round((evt.loaded * 100) / evt.total));
+        }
+      });
+
+      if (res?.data) {
+        setEditingProduct((prev) => (prev && prev.id === productId ? res.data : prev));
+        setDetailProduct((prev) => (prev && prev.id === productId ? res.data : prev));
+      }
+
+      addToast({
+        type: 'success',
+        title: res?.replacedPreviousImage ? 'Image Replaced' : 'Image Uploaded',
+        message: res?.message || 'Product image uploaded successfully.',
+      });
+
+      await loadProducts();
+      return true;
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Failed to upload product image.';
+      setFormServerError(msg);
+      addToast({
+        type: 'error',
+        title: 'Image Upload Failed',
+        message: msg,
+      });
+      return false;
+    } finally {
+      setIsUploadingImage(false);
+      setUploadProgress(0);
+    }
+  };
+
+  // Remove a product image and clean up its Cloudinary asset
+  const handleRemoveImage = async (productId) => {
+    if (isUploadingImage || !productId) return false;
+    setFormServerError('');
+
+    try {
+      setIsUploadingImage(true);
+      const res = await productService.deleteProductImage(productId);
+      if (res?.data) {
+        setEditingProduct((prev) => (prev && prev.id === productId ? res.data : prev));
+        setDetailProduct((prev) => (prev && prev.id === productId ? res.data : prev));
+      }
+
+      addToast({
+        type: res?.cloudinaryCleanup === 'failed' ? 'warning' : 'success',
+        title: 'Image Removed',
+        message: res?.message || 'Product image removed.',
+      });
+
+      await loadProducts();
+      return true;
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Failed to remove product image.';
+      setFormServerError(msg);
+      addToast({
+        type: 'error',
+        title: 'Image Removal Failed',
+        message: msg,
+      });
+      return false;
+    } finally {
+      setIsUploadingImage(false);
+    }
+  };
+
+  // Submit Add / Edit Product (optionally followed by image file upload)
+  const handleFormSubmit = async (payload, imageFile = null) => {
+    if (isSubmittingForm || isUploadingImage) return;
     setFormServerError('');
 
     try {
       setIsSubmittingForm(true);
+      let savedProduct = null;
+
       if (editingProduct) {
         const res = await productService.updateProduct(editingProduct.id, payload);
+        savedProduct = res?.data || editingProduct;
         addToast({
           type: 'success',
           title: 'Product Updated',
@@ -309,11 +391,24 @@ export const ProductsPage = () => {
         });
       } else {
         const res = await productService.createProduct(payload);
+        savedProduct = res?.data || null;
         addToast({
           type: 'success',
           title: 'Product Added',
           message: res?.message || `Created "${payload.name}" successfully.`,
         });
+      }
+
+      // If an image file was staged, upload it to POST /api/products/:id/image
+      if (imageFile && savedProduct?.id) {
+        setIsSubmittingForm(false);
+        const uploaded = await handleUploadImage(savedProduct.id, imageFile);
+        if (!uploaded) {
+          // Keep drawer open in Edit mode pointing to the newly saved product so user can retry upload
+          setEditingProduct(savedProduct);
+          await Promise.all([loadProducts(), loadCategories()]);
+          return;
+        }
       }
 
       setIsFormOpen(false);
@@ -872,9 +967,13 @@ export const ProductsPage = () => {
           setFormServerError('');
         }}
         onSubmit={handleFormSubmit}
+        onUploadImage={handleUploadImage}
+        onRemoveImage={handleRemoveImage}
         categories={categories}
         initialProduct={editingProduct}
         isSubmitting={isSubmittingForm}
+        isUploadingImage={isUploadingImage}
+        uploadProgress={uploadProgress}
         serverError={formServerError}
       />
 
