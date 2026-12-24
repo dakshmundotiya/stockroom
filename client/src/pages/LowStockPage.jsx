@@ -28,9 +28,6 @@ import { useInventory } from '../context/InventoryContext';
 import productService from '../services/productService';
 import stockService from '../services/stockService';
 
-const formatCurrency = (val) =>
-  `₹${Number(val || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
-
 const SORT_OPTIONS = [
   { value: 'quantity_asc', label: 'Lowest Stock First' },
   { value: 'name_asc', label: 'Name: A to Z' },
@@ -60,7 +57,7 @@ const ProductThumb = ({ src, alt }) => {
 
 export const LowStockPage = () => {
   const { addToast } = useToast();
-  const { refreshSummary } = useInventory();
+  const { refreshSummary, formatCurrency } = useInventory();
 
   const [activeTab, setActiveTab] = useState('out-of-stock'); // 'out-of-stock' | 'low-stock'
   const [searchInput, setSearchInput] = useState('');

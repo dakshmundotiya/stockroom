@@ -1,5 +1,6 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, Suspense } from 'react';
 import { Outlet } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
 import ProductFormModal from '../products/ProductFormModal';
@@ -108,7 +109,16 @@ export const AppLayout = () => {
       {/* Main Routed Content Area */}
       <main className="md:pl-60 pt-16 flex-1 flex flex-col w-full min-h-screen">
         <div className="flex-1 w-full p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
-          <Outlet />
+          <Suspense
+            fallback={
+              <div className="py-20 flex flex-col items-center justify-center gap-3 text-on-surface-variant">
+                <Loader2 className="w-6 h-6 animate-spin text-primary-container" />
+                <span className="font-body-sm text-body-sm">Loading page…</span>
+              </div>
+            }
+          >
+            <Outlet />
+          </Suspense>
         </div>
       </main>
 

@@ -3,6 +3,16 @@ import authService from '../services/authService';
 
 const AuthContext = createContext(null);
 
+export const PRODUCTS_VIEW_STORAGE_KEY = 'stockroom_products_view';
+
+const clearSessionViewPreference = () => {
+  try {
+    sessionStorage.removeItem(PRODUCTS_VIEW_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+};
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -37,6 +47,7 @@ export const AuthProvider = ({ children }) => {
   // Listen for global session expiration events (from API interceptor)
   useEffect(() => {
     const handleSessionExpired = () => {
+      clearSessionViewPreference();
       setUser(null);
       setIsAuthenticated(false);
     };
@@ -66,6 +77,7 @@ export const AuthProvider = ({ children }) => {
     try {
       await authService.logout();
     } finally {
+      clearSessionViewPreference();
       setUser(null);
       setIsAuthenticated(false);
     }

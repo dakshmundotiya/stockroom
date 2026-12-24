@@ -4,6 +4,7 @@ import {
   Package,
   Layers,
   IndianRupee,
+  DollarSign,
   TrendingUp,
   AlertTriangle,
   XCircle,
@@ -54,12 +55,6 @@ const TX_LABELS = {
   MANUAL_ADJUSTMENT: { label: 'Set Qty', variant: 'low-stock' },
 };
 
-const formatCurrency = (val) =>
-  `₹${Number(val || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
-
-const formatNumber = (val) =>
-  Number(val || 0).toLocaleString('en-IN');
-
 const formatDateTime = (val) => {
   if (!val) return '—';
   const date = new Date(val);
@@ -72,7 +67,7 @@ const formatDateTime = (val) => {
   });
 };
 
-const CurrencyTooltip = ({ active, payload, label }) => {
+const CurrencyTooltip = ({ active, payload, label, formatCurrency }) => {
   if (!active || !payload || payload.length === 0) return null;
   return (
     <div className="bg-surface-container-lowest border border-border-default rounded-lg p-3 shadow-md text-body-sm space-y-1">
@@ -90,7 +85,7 @@ const CurrencyTooltip = ({ active, payload, label }) => {
   );
 };
 
-const StatusTooltip = ({ active, payload }) => {
+const StatusTooltip = ({ active, payload, formatNumber }) => {
   if (!active || !payload || payload.length === 0) return null;
   const item = payload[0]?.payload;
   if (!item) return null;
@@ -129,7 +124,15 @@ const ThumbFallback = ({ src, alt }) => {
 
 export const DashboardPage = () => {
   const { addToast } = useToast();
-  const { setSummary: setGlobalSummary } = useInventory();
+  const {
+    setSummary: setGlobalSummary,
+    currency,
+    currencyMeta,
+    formatCurrency,
+    formatCompactCurrency,
+    formatNumber,
+  } = useInventory();
+  const CurrencyIcon = currency === 'USD' ? DollarSign : IndianRupee;
 
   const [overview, setOverview] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -291,7 +294,7 @@ export const DashboardPage = () => {
               <span className="text-label-sm uppercase tracking-wider text-muted font-medium">
                 Inventory Cost Value
               </span>
-              <IndianRupee className="w-4 h-4 text-on-surface-variant" />
+              <CurrencyIcon className="w-4 h-4 text-on-surface-variant" />
             </div>
             <div className="mt-3">
               <span className="text-headline-xl font-semibold text-on-surface tabular-nums">
@@ -309,7 +312,7 @@ export const DashboardPage = () => {
               <span className="text-label-sm uppercase tracking-wider text-muted font-medium">
                 Estimated Selling Value
               </span>
-              <IndianRupee className="w-4 h-4 text-primary-container" />
+              <CurrencyIcon className="w-4 h-4 text-primary-container" />
             </div>
             <div className="mt-3">
               <span className="text-headline-xl font-semibold text-primary-container tabular-nums">
@@ -425,7 +428,7 @@ export const DashboardPage = () => {
                         <Cell key={entry.key} fill={STATUS_COLORS[entry.key] || '#64748b'} />
                       ))}
                     </Pie>
-                    <Tooltip content={<StatusTooltip />} />
+                    <Tooltip content={<StatusTooltip formatNumber={formatNumber} />} />
                   </PieChart>
                 </ResponsiveContainer>
               </div>
@@ -455,7 +458,7 @@ export const DashboardPage = () => {
               <div>
                 <CardTitle>Category Inventory Valuation</CardTitle>
                 <p className="text-body-sm text-muted mt-0.5">
-                  Cost value vs. estimated selling value (₹) across active categories
+                  Cost value vs. estimated selling value ({currencyMeta.label}) across active categories
                 </p>
               </div>
               <Link to="/categories" className="text-label-sm text-primary-container hover:underline">
@@ -490,9 +493,9 @@ export const DashboardPage = () => {
                         tick={{ fill: '#64748b', fontSize: 11 }}
                         tickLine={false}
                         axisLine={false}
-                        tickFormatter={(v) => `₹${v >= 1000 ? `${Math.round(v / 1000)}k` : v}`}
+                        tickFormatter={formatCompactCurrency}
                       />
-                      <Tooltip content={<CurrencyTooltip />} />
+                      <Tooltip content={<CurrencyTooltip formatCurrency={formatCurrency} />} />
                       <Bar dataKey="costValue" name="Cost Value" fill="#94a39b" radius={[4, 4, 0, 0]} maxBarSize={32} />
                       <Bar dataKey="sellingValue" name="Est. Selling Value" fill="#24583e" radius={[4, 4, 0, 0]} maxBarSize={32} />
                     </BarChart>

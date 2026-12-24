@@ -266,6 +266,7 @@ export const SettingsPage = () => {
                     value={currency}
                     onChange={(e) => setCurrency(e.target.value)}
                     disabled={isSavingStore}
+                    helperText="Display symbol & formatting only (no exchange-rate conversion)"
                     options={[
                       { value: 'INR', label: '₹ — Indian Rupee (INR)' },
                       { value: 'USD', label: '$ — US Dollar (USD)' },

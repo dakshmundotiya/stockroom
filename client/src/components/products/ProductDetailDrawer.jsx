@@ -5,6 +5,7 @@ import Drawer from '../common/Drawer';
 import Badge from '../common/Badge';
 import Button from '../common/Button';
 import stockService from '../../services/stockService';
+import { useInventory } from '../../context/InventoryContext';
 
 const STATUS_LABELS = {
   'in-stock': 'In Stock',
@@ -18,9 +19,6 @@ const TYPE_META = {
   STOCK_REMOVED: { label: 'Removed', variant: 'out-of-stock' },
   MANUAL_ADJUSTMENT: { label: 'Set Qty', variant: 'low-stock' },
 };
-
-const formatCurrency = (val) =>
-  `₹${Number(val || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 const formatDate = (val) => {
   if (!val) return '—';
@@ -45,6 +43,7 @@ export const ProductDetailDrawer = ({
   onRestore,
   historyRefreshKey = 0,
 }) => {
+  const { formatCurrency } = useInventory();
   const [imgFailed, setImgFailed] = useState(false);
   const [history, setHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);

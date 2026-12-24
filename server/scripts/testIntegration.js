@@ -298,6 +298,140 @@ async function runIntegrationTests() {
         restoreUpdateDoc.$set.archivedAt === null,
       'Valid restore sets isArchived=false, clears archivedAt, and preserves product data'
     );
+
+    // -------------------------------------------------------------
+    // Test Group 5: Settings Persistence Across Logout & Login (Simulated DB Store)
+    // -------------------------------------------------------------
+    console.log('\n[Test Group 5: Settings Persistence Across Logout & Login]');
+    let persistedDoc = null;
+    Settings.findOne = async () => persistedDoc;
+    Settings.findOneAndUpdate = async (filter, update) => {
+      persistedDoc = {
+        ...(persistedDoc || {}),
+        ...update.$set,
+        singletonKey: 'default',
+        updatedAt: new Date(),
+      };
+      return persistedDoc;
+    };
+
+    const origUserFindOne = User.findOne;
+    const demoPassword = 'DemoOwnerPassword123!';
+    const demoHash = await bcrypt.hash(demoPassword, 10);
+    const demoUser = {
+      _id: new mongoose.Types.ObjectId(userId),
+      id: userId,
+      email: 'owner@example.com',
+      username: 'Shop Owner',
+      passwordHash: demoHash,
+      role: 'admin',
+      isActive: true,
+    };
+    User.findOne = async () => demoUser;
+    User.findById = () => ({
+      select: async () => ({
+        _id: demoUser._id,
+        email: demoUser.email,
+        username: demoUser.username,
+        role: demoUser.role,
+        isActive: demoUser.isActive,
+      }),
+    });
+
+    const httpWithCookie = (opts) =>
+      new Promise((resolve, reject) => {
+        const port = server.address().port;
+        const headers = { ...(opts.headers || {}) };
+        let bodyData = '';
+        if (opts.body) {
+          bodyData = JSON.stringify(opts.body);
+          headers['Content-Type'] = 'application/json';
+          headers['Content-Length'] = Buffer.byteLength(bodyData);
+        }
+        const req = http.request(
+          { hostname: '127.0.0.1', port, path: opts.path, method: opts.method, headers },
+          (res) => {
+            let raw = '';
+            res.on('data', (chunk) => (raw += chunk));
+            res.on('end', () => {
+              let data = null;
+              try {
+                data = JSON.parse(raw);
+              } catch {
+                data = raw;
+              }
+              resolve({ statusCode: res.statusCode, headers: res.headers, data });
+            });
+          }
+        );
+        req.on('error', reject);
+        if (bodyData) req.write(bodyData);
+        req.end();
+      });
+
+    try {
+      // 1. Login
+      const login1 = await httpWithCookie({
+        method: 'POST',
+        path: '/api/auth/login',
+        body: { email: demoUser.email, password: demoPassword },
+      });
+      const cookie1 = (login1.headers['set-cookie'] || [])[0]?.split(';')[0] || '';
+      assert(login1.statusCode === 200 && cookie1.startsWith('stockroom_token='), 'Initial login issues auth cookie');
+
+      // 2. Save settings (USD, grid, threshold 12, custom shopName & address)
+      const putRes = await httpWithCookie({
+        method: 'PUT',
+        path: '/api/settings',
+        headers: { Cookie: cookie1 },
+        body: {
+          shopName: 'Terracotta & Co.',
+          storeAddress: '42 MG Road, Bengaluru',
+          currency: 'USD',
+          defaultLowStockThreshold: 12,
+          defaultProductView: 'grid',
+        },
+      });
+      assert(putRes.statusCode === 200 && putRes.data?.data?.currency === 'USD', 'Authenticated PUT /api/settings persists USD + grid + threshold');
+
+      // 3. Logout clears auth cookie
+      const logoutRes = await httpWithCookie({
+        method: 'POST',
+        path: '/api/auth/logout',
+        headers: { Cookie: cookie1 },
+      });
+      const clearedCookie = (logoutRes.headers['set-cookie'] || [])[0] || '';
+      assert(logoutRes.statusCode === 200 && clearedCookie.includes('stockroom_token=;'), 'Logout clears auth cookie');
+
+      // 4. Unauthenticated GET after logout is rejected
+      const unauthGet = await httpWithCookie({ method: 'GET', path: '/api/settings' });
+      assert(unauthGet.statusCode === 401, 'GET /api/settings returns 401 after logout');
+
+      // 5. Re-login and verify settings persist identically
+      const login2 = await httpWithCookie({
+        method: 'POST',
+        path: '/api/auth/login',
+        body: { email: demoUser.email, password: demoPassword },
+      });
+      const cookie2 = (login2.headers['set-cookie'] || [])[0]?.split(';')[0] || '';
+      const getAfterLogin = await httpWithCookie({
+        method: 'GET',
+        path: '/api/settings',
+        headers: { Cookie: cookie2 },
+      });
+      const saved = getAfterLogin.data?.data;
+      assert(
+        getAfterLogin.statusCode === 200 &&
+          saved?.shopName === 'Terracotta & Co.' &&
+          saved?.storeAddress === '42 MG Road, Bengaluru' &&
+          saved?.currency === 'USD' &&
+          saved?.defaultLowStockThreshold === 12 &&
+          saved?.defaultProductView === 'grid',
+        'Settings persist identically after logout and fresh login'
+      );
+    } finally {
+      User.findOne = origUserFindOne;
+    }
   } finally {
     Object.defineProperty(mongoose.connection, 'readyState', { value: origReadyState, configurable: true });
     Settings.findOne = origSettingsFindOne;

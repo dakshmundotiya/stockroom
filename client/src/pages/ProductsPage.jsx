@@ -29,6 +29,7 @@ import ProductDetailDrawer from '../components/products/ProductDetailDrawer';
 import DeleteProductModal from '../components/products/DeleteProductModal';
 import StockAdjustModal from '../components/products/StockAdjustModal';
 import { useToast } from '../context/ToastContext';
+import { PRODUCTS_VIEW_STORAGE_KEY } from '../context/AuthContext';
 import { useInventory } from '../context/InventoryContext';
 import productService from '../services/productService';
 import categoryService from '../services/categoryService';
@@ -57,8 +58,14 @@ const LIMIT_OPTIONS = [
   { value: '50', label: '50 / page' },
 ];
 
-const formatCurrency = (val) =>
-  `₹${Number(val || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const readSessionViewPreference = () => {
+  try {
+    const saved = sessionStorage.getItem(PRODUCTS_VIEW_STORAGE_KEY);
+    return saved === 'grid' || saved === 'table' ? saved : null;
+  } catch {
+    return null;
+  }
+};
 
 /**
  * Product thumbnail with graceful fallback if image URL is missing or fails to load
@@ -92,7 +99,7 @@ const ProductThumb = ({ src, alt, className = 'w-10 h-10', iconClassName = 'w-4 
 
 export const ProductsPage = () => {
   const { addToast } = useToast();
-  const { refreshSummary } = useInventory();
+  const { refreshSummary, settings, settingsLoaded, formatCurrency } = useInventory();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Read filter state from URL query parameters for consistent refresh/navigation behavior
@@ -105,15 +112,18 @@ export const ProductsPage = () => {
     ? parseInt(searchParams.get('limit') || '20', 10)
     : 20;
 
-  // Local view preference (UI preference only — zero credentials)
+  // Prefer the user's current-session toggle; otherwise fall back to saved settings.defaultProductView
   const [viewMode, setViewMode] = useState(() => {
-    try {
-      const saved = sessionStorage.getItem('stockroom_products_view');
-      return saved === 'grid' ? 'grid' : 'table';
-    } catch {
-      return 'table';
-    }
+    const sessionPref = readSessionViewPreference();
+    if (sessionPref) return sessionPref;
+    return settings?.defaultProductView === 'grid' ? 'grid' : 'table';
   });
+
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    if (readSessionViewPreference()) return;
+    setViewMode(settings?.defaultProductView === 'grid' ? 'grid' : 'table');
+  }, [settingsLoaded, settings?.defaultProductView]);
 
   // Search input mirrors URL search with debouncing
   const [searchInput, setSearchInput] = useState(urlSearch);
@@ -209,7 +219,7 @@ export const ProductsPage = () => {
   const handleViewChange = (mode) => {
     setViewMode(mode);
     try {
-      sessionStorage.setItem('stockroom_products_view', mode);
+      sessionStorage.setItem(PRODUCTS_VIEW_STORAGE_KEY, mode);
     } catch {
       // ignore storage errors
     }

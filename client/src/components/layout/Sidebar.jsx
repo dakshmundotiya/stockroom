@@ -22,7 +22,9 @@ import { useInventory } from '../../context/InventoryContext';
 export const Sidebar = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { summary } = useInventory();
+  const { summary, settings } = useInventory();
+  const shopName = settings?.shopName || 'Stockroom Boutique';
+  const shopTooltip = settings?.storeAddress ? `${shopName} — ${settings.storeAddress}` : shopName;
 
   const lowStockCount = summary?.lowStockCount ?? 0;
   const outOfStockCount = summary?.outOfStockCount ?? 0;
@@ -85,21 +87,22 @@ export const Sidebar = ({ isOpen, onClose }) => {
         {/* Top: Brand Header & Nav Links */}
         <div className="flex flex-col flex-1 overflow-y-auto">
           {/* Header */}
-          <div className="h-16 px-4 flex items-center justify-between border-b border-border-default shrink-0">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded bg-primary-container text-white flex items-center justify-center shadow-xs">
+          <div className="h-16 px-4 flex items-center justify-between gap-2 border-b border-border-default shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0" title={shopTooltip}>
+              <div className="w-8 h-8 rounded bg-primary-container text-white flex items-center justify-center shadow-xs shrink-0">
                 <Store className="w-4 h-4 stroke-[2]" />
               </div>
-              <span className="font-headline-sm text-headline-sm text-on-surface tracking-tight font-semibold">
-                Stockroom
-              </span>
+              <div className="flex flex-col min-w-0">
+                <span className="font-headline-sm text-headline-sm text-on-surface tracking-tight font-semibold leading-tight">
+                  Stockroom
+                </span>
+                <span className="font-label-sm text-label-sm text-on-surface-variant truncate leading-tight">
+                  {shopName}
+                </span>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <span className="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm font-medium">
-                Boutique
-              </span>
-
+            <div className="flex items-center gap-1.5 shrink-0">
               {/* Close button for mobile */}
               <button
                 type="button"

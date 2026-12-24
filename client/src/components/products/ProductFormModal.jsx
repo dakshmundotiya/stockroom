@@ -81,8 +81,9 @@ export const ProductFormModal = ({
   serverError = '',
 }) => {
   const isEditMode = Boolean(initialProduct);
-  const { settings } = useInventory();
+  const { settings, settingsLoaded, currencyMeta, formatCurrency } = useInventory();
   const fileInputRef = useRef(null);
+  const thresholdTouchedRef = useRef(false);
 
   const [form, setForm] = useState(INITIAL_FORM);
   const [errors, setErrors] = useState({});
@@ -128,8 +129,18 @@ export const ProductFormModal = ({
     setIsDragging(false);
     setRemoveExistingUrl(false);
     setPreviewFailed(false);
+    thresholdTouchedRef.current = false;
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, [isOpen, initialProduct?.id, initialProduct?.imageUrl, initialProduct?.imagePublicId, categories]);
+
+  // If settings finish loading after Add drawer opened, apply default threshold if untouched
+  useEffect(() => {
+    if (!isOpen || isEditMode || !settingsLoaded || thresholdTouchedRef.current) return;
+    setForm((prev) => ({
+      ...prev,
+      lowStockThreshold: String(settings?.defaultLowStockThreshold ?? 5),
+    }));
+  }, [isOpen, isEditMode, settingsLoaded, settings?.defaultLowStockThreshold]);
 
   // Create and clean up object URL for local file preview
   useEffect(() => {
@@ -147,6 +158,9 @@ export const ProductFormModal = ({
 
   const handleChange = (field) => (e) => {
     const value = e.target.value;
+    if (field === 'lowStockThreshold') {
+      thresholdTouchedRef.current = true;
+    }
     setForm((prev) => ({ ...prev, [field]: value }));
     if (field === 'imageUrl') {
       setRemoveExistingUrl(false);
@@ -690,12 +704,12 @@ export const ProductFormModal = ({
         {/* Pricing */}
         <div className="space-y-3.5">
           <span className="text-label-sm font-semibold text-on-surface uppercase tracking-wider block">
-            Pricing (INR ₹)
+            Pricing ({currencyMeta.label})
           </span>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
-              label="Cost Price (₹) *"
+              label={`Cost Price (${currencyMeta.symbol}) *`}
               type="number"
               min="0"
               step="0.01"
@@ -709,7 +723,7 @@ export const ProductFormModal = ({
             />
 
             <Input
-              label="Selling Price (₹) *"
+              label={`Selling Price (${currencyMeta.symbol}) *`}
               type="number"
               min="0"
               step="0.01"
@@ -731,7 +745,7 @@ export const ProductFormModal = ({
                   unitMargin < 0 ? 'text-error' : 'text-primary-container'
                 }`}
               >
-                ₹{unitMargin.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                {formatCurrency(unitMargin)}
               </span>
             </div>
           )}
