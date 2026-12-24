@@ -988,7 +988,7 @@ export const ProductsPage = () => {
                                 : 'text-on-surface'
                             }`}
                           >
-                            {p.quantity} units
+                            {p.quantity} {p.quantity === 1 ? 'unit' : 'units'}
                           </span>
                         </div>
                       </div>
@@ -1043,7 +1043,7 @@ export const ProductsPage = () => {
               </p>
 
               <div className="flex items-center gap-3 flex-wrap">
-                <div className="w-28">
+                <div className="w-32 shrink-0">
                   <Select
                     size="sm"
                     value={String(limit)}

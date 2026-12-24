@@ -273,12 +273,12 @@ export const ArchivedProductsPage = () => {
           <Table>
             <TableHeader>
               <TableRow density="compact">
-                <TableHead>Product</TableHead>
-                <TableHead>SKU</TableHead>
-                <TableHead>Category</TableHead>
-                <TableHead align="right">Last Qty</TableHead>
-                <TableHead>Archived Date</TableHead>
-                <TableHead align="right">Actions</TableHead>
+                <TableHead className="px-3">Product</TableHead>
+                <TableHead className="px-2.5">SKU</TableHead>
+                <TableHead className="px-2.5">Category</TableHead>
+                <TableHead align="right" className="px-2.5 whitespace-nowrap">Last Qty</TableHead>
+                <TableHead className="px-2.5 whitespace-nowrap">Archived Date</TableHead>
+                <TableHead align="right" className="px-3">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -289,30 +289,30 @@ export const ArchivedProductsPage = () => {
                   onClick={() => setDetailProduct(p)}
                   className="bg-surface-canvas/40"
                 >
-                  <TableCell>
-                    <div className="flex items-center gap-3 min-w-[180px]">
+                  <TableCell className="px-3">
+                    <div className="flex items-center gap-2.5 min-w-0 max-w-[260px]">
                       <ProductThumb src={p.imageUrl} alt={p.name} />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-medium text-on-surface">{p.name}</span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-medium text-on-surface truncate">{p.name}</span>
                           <Badge variant="secondary" size="sm">Archived</Badge>
                         </div>
                       </div>
                     </div>
                   </TableCell>
-                  <TableCell className="font-mono text-body-sm text-muted whitespace-nowrap">
+                  <TableCell className="px-2.5 font-mono text-body-sm text-muted whitespace-nowrap">
                     {p.sku || '—'}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap">
+                  <TableCell className="px-2.5 whitespace-nowrap">
                     <Badge variant="neutral">{p.category}</Badge>
                   </TableCell>
-                  <TableCell align="right" tabular className="text-on-surface-variant whitespace-nowrap">
-                    {p.quantity} units
+                  <TableCell align="right" tabular className="px-2.5 text-on-surface-variant whitespace-nowrap">
+                    {p.quantity} {p.quantity === 1 ? 'unit' : 'units'}
                   </TableCell>
-                  <TableCell className="text-body-sm text-muted whitespace-nowrap tabular-nums">
+                  <TableCell className="px-2.5 text-body-sm text-muted whitespace-nowrap tabular-nums">
                     {formatDate(p.archivedAt || p.updatedAt)}
                   </TableCell>
-                  <TableCell align="right" onClick={(e) => e.stopPropagation()} className="whitespace-nowrap">
+                  <TableCell align="right" onClick={(e) => e.stopPropagation()} className="px-3 whitespace-nowrap">
                     <div className="flex items-center justify-end gap-1.5">
                       <Button
                         size="sm"

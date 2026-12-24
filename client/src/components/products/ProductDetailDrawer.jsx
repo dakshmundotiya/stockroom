@@ -219,13 +219,13 @@ export const ProductDetailDrawer = ({
             <div>
               <span className="text-label-sm text-muted block">Current Stock</span>
               <span className="text-body-lg font-semibold text-on-surface tabular-nums">
-                {product.quantity} units
+                {product.quantity} {product.quantity === 1 ? 'unit' : 'units'}
               </span>
             </div>
             <div>
               <span className="text-label-sm text-muted block">Low Stock Threshold</span>
               <span className="text-body-lg font-medium text-on-surface tabular-nums">
-                {product.lowStockThreshold} units
+                {product.lowStockThreshold} {product.lowStockThreshold === 1 ? 'unit' : 'units'}
               </span>
             </div>
           </div>

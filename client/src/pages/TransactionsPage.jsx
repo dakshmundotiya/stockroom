@@ -324,14 +324,14 @@ export const TransactionsPage = () => {
           <Table>
             <TableHeader>
               <TableRow density="compact">
-                <TableHead>Date & Time</TableHead>
-                <TableHead>Product</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead align="right">Prev</TableHead>
-                <TableHead align="right">Change</TableHead>
-                <TableHead align="right">New</TableHead>
-                <TableHead>Reason & Note</TableHead>
-                <TableHead>Performed By</TableHead>
+                <TableHead className="px-2.5 whitespace-nowrap">Date & Time</TableHead>
+                <TableHead className="px-2.5">Product</TableHead>
+                <TableHead className="px-2.5">Type</TableHead>
+                <TableHead align="right" className="px-2">Prev</TableHead>
+                <TableHead align="right" className="px-2">Change</TableHead>
+                <TableHead align="right" className="px-2">New</TableHead>
+                <TableHead className="px-2.5">Reason & Note</TableHead>
+                <TableHead className="px-2.5 whitespace-nowrap">Performed By</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -340,13 +340,13 @@ export const TransactionsPage = () => {
                 const isPositive = tx.changeAmount > 0;
                 return (
                   <TableRow key={tx.id}>
-                    <TableCell className="text-body-sm text-on-surface-variant whitespace-nowrap tabular-nums">
+                    <TableCell className="px-2.5 text-body-sm text-on-surface-variant whitespace-nowrap tabular-nums">
                       {formatDateTime(tx.createdAt)}
                     </TableCell>
-                    <TableCell>
-                      <div className="min-w-[160px]">
+                    <TableCell className="px-2.5">
+                      <div className="min-w-[120px] max-w-[180px]">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-medium text-on-surface">
+                          <span className="font-medium text-on-surface truncate">
                             {tx.product?.name || 'Unknown product'}
                           </span>
                           {tx.product?.isArchived && (
@@ -354,30 +354,30 @@ export const TransactionsPage = () => {
                           )}
                         </div>
                         {tx.product?.sku && (
-                          <span className="font-mono text-label-sm text-muted block">
+                          <span className="font-mono text-label-sm text-muted block truncate">
                             {tx.product.sku}
                           </span>
                         )}
                       </div>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap">
+                    <TableCell className="px-2.5 whitespace-nowrap">
                       <Badge variant={meta.variant} dot={meta.variant !== 'primary'}>
                         {meta.label}
                       </Badge>
                     </TableCell>
-                    <TableCell align="right" tabular className="text-on-surface-variant whitespace-nowrap">
+                    <TableCell align="right" tabular className="px-2 text-on-surface-variant whitespace-nowrap">
                       {tx.previousQuantity}
                     </TableCell>
-                    <TableCell align="right" tabular className="font-semibold whitespace-nowrap">
+                    <TableCell align="right" tabular className="px-2 font-semibold whitespace-nowrap">
                       <span className={isPositive ? 'text-[#24583e]' : 'text-error'}>
                         {isPositive ? `+${tx.changeAmount}` : tx.changeAmount}
                       </span>
                     </TableCell>
-                    <TableCell align="right" tabular className="font-semibold text-on-surface whitespace-nowrap">
+                    <TableCell align="right" tabular className="px-2 font-semibold text-on-surface whitespace-nowrap">
                       {tx.newQuantity}
                     </TableCell>
-                    <TableCell>
-                      <div className="max-w-xs space-y-0.5">
+                    <TableCell className="px-2.5">
+                      <div className="max-w-[200px] space-y-0.5">
                         <span className="text-body-sm text-on-surface font-medium block">
                           {tx.reason || '—'}
                         </span>
@@ -388,7 +388,7 @@ export const TransactionsPage = () => {
                         )}
                       </div>
                     </TableCell>
-                    <TableCell className="text-body-sm text-on-surface-variant whitespace-nowrap">
+                    <TableCell className="px-2.5 text-body-sm text-on-surface-variant whitespace-nowrap">
                       {tx.performedBy?.username || tx.performedBy?.email || '—'}
                     </TableCell>
                   </TableRow>

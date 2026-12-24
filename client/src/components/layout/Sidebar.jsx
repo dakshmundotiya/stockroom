@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { 
   LayoutDashboard, 
@@ -64,6 +64,29 @@ export const Sidebar = ({ isOpen, onClose }) => {
       if (onClose) onClose();
     }
   };
+
+  // Close mobile drawer with Escape and reset stale open state when returning to desktop width
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && onClose) {
+        onClose();
+      }
+    };
+    const onResize = () => {
+      if (window.innerWidth >= 768 && onClose) {
+        onClose();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [isOpen, onClose]);
 
   return (
     <>

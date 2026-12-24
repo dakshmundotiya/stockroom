@@ -368,7 +368,7 @@ export const LowStockPage = () => {
                     <Badge variant="neutral">{item.category}</Badge>
                   </TableCell>
                   <TableCell align="right" tabular className="text-muted whitespace-nowrap">
-                    {item.lowStockThreshold} units
+                    {item.lowStockThreshold} {item.lowStockThreshold === 1 ? 'unit' : 'units'}
                   </TableCell>
                   <TableCell
                     align="right"
@@ -377,7 +377,7 @@ export const LowStockPage = () => {
                       item.quantity === 0 ? 'text-error' : 'text-[#c27803]'
                     }`}
                   >
-                    {item.quantity} units
+                    {item.quantity} {item.quantity === 1 ? 'unit' : 'units'}
                   </TableCell>
                   <TableCell align="right" tabular className="font-semibold whitespace-nowrap">
                     {formatCurrency(item.sellingPrice)}

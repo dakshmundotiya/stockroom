@@ -299,6 +299,31 @@ async function runIntegrationTests() {
       'Valid restore sets isArchived=false, clears archivedAt, and preserves product data'
     );
 
+    // Regression: creating a product whose SKU matches an archived product returns clear guidance
+    Category.findOne = async () => ({ name: 'Home Décor' });
+    Product.findOne = async () => ({ _id: new mongoose.Types.ObjectId(), sku: 'SKU-DIYA-99', isArchived: true });
+    const archivedSkuCreate = createMockRes();
+    await productController.createProduct(
+      {
+        body: {
+          name: 'Another Diya',
+          category: 'Home Décor',
+          sku: 'SKU-DIYA-99',
+          quantity: 1,
+          costPrice: 10,
+          sellingPrice: 20,
+        },
+      },
+      archivedSkuCreate,
+      () => {}
+    );
+    assert(
+      archivedSkuCreate.statusCode === 409 &&
+        archivedSkuCreate.responseData.error === 'DuplicateSKU' &&
+        archivedSkuCreate.responseData.message.includes('Archived Products'),
+      'Duplicate SKU held by archived product returns 409 referencing Archived Products'
+    );
+
     // -------------------------------------------------------------
     // Test Group 5: Settings Persistence Across Logout & Login (Simulated DB Store)
     // -------------------------------------------------------------

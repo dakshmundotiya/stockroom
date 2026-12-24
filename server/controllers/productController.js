@@ -485,7 +485,9 @@ const createProduct = async (req, res, next) => {
         return res.status(409).json({
           success: false,
           error: 'DuplicateSKU',
-          message: `A product with SKU "${normalizedSkuValue}" already exists.`,
+          message: existingSku.isArchived
+            ? `A product with SKU "${normalizedSkuValue}" already exists in Archived Products. Restore it or use a different SKU.`
+            : `A product with SKU "${normalizedSkuValue}" already exists.`,
         });
       }
     }
@@ -785,7 +787,9 @@ const updateProduct = async (req, res, next) => {
         return res.status(409).json({
           success: false,
           error: 'DuplicateSKU',
-          message: `A product with SKU "${normalizedSkuValue}" already exists.`,
+          message: skuConflict.isArchived
+            ? `A product with SKU "${normalizedSkuValue}" already exists in Archived Products. Restore it or use a different SKU.`
+            : `A product with SKU "${normalizedSkuValue}" already exists.`,
         });
       }
     }
