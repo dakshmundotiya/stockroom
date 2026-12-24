@@ -1,70 +1,177 @@
-import React from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { 
-  Package, 
-  Layers, 
-  IndianRupee, 
-  AlertTriangle, 
-  TrendingUp, 
-  ArrowUpRight, 
-  Plus, 
-  Filter,
-  ChevronRight
+import {
+  Package,
+  Layers,
+  IndianRupee,
+  TrendingUp,
+  AlertTriangle,
+  XCircle,
+  RotateCw,
+  AlertCircle,
+  ChevronRight,
+  History,
+  Plus,
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from 'recharts';
 import Card, { CardHeader, CardTitle, CardContent } from '../components/common/Card';
 import Button from '../components/common/Button';
 import Badge from '../components/common/Badge';
+import EmptyState from '../components/common/EmptyState';
+import { CardSkeleton, Skeleton, TableRowSkeleton } from '../components/common/Skeleton';
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/common/Table';
+import { useToast } from '../context/ToastContext';
+import { useInventory } from '../context/InventoryContext';
+import dashboardService from '../services/dashboardService';
+
+const STATUS_COLORS = {
+  'in-stock': '#24583e',
+  'low-stock': '#c27803',
+  'out-of-stock': '#d33b27',
+};
+
+const STATUS_LABELS = {
+  'in-stock': 'In Stock',
+  'low-stock': 'Low Stock',
+  'out-of-stock': 'Out of Stock',
+};
+
+const TX_LABELS = {
+  OPENING_BALANCE: { label: 'Opening', variant: 'primary' },
+  STOCK_ADDED: { label: 'Added', variant: 'in-stock' },
+  STOCK_REMOVED: { label: 'Removed', variant: 'out-of-stock' },
+  MANUAL_ADJUSTMENT: { label: 'Set Qty', variant: 'low-stock' },
+};
+
+const formatCurrency = (val) =>
+  `₹${Number(val || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
+const formatNumber = (val) =>
+  Number(val || 0).toLocaleString('en-IN');
+
+const formatDateTime = (val) => {
+  if (!val) return '—';
+  const date = new Date(val);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
+const CurrencyTooltip = ({ active, payload, label }) => {
+  if (!active || !payload || payload.length === 0) return null;
+  return (
+    <div className="bg-surface-container-lowest border border-border-default rounded-lg p-3 shadow-md text-body-sm space-y-1">
+      {label && <p className="font-semibold text-on-surface mb-1">{label}</p>}
+      {payload.map((entry) => (
+        <div key={entry.dataKey || entry.name} className="flex items-center justify-between gap-4 tabular-nums">
+          <span className="flex items-center gap-1.5 text-on-surface-variant">
+            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
+            {entry.name}
+          </span>
+          <span className="font-semibold text-on-surface">{formatCurrency(entry.value)}</span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const StatusTooltip = ({ active, payload }) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const item = payload[0]?.payload;
+  if (!item) return null;
+  return (
+    <div className="bg-surface-container-lowest border border-border-default rounded-lg px-3 py-2 shadow-md text-body-sm tabular-nums">
+      <span className="font-semibold text-on-surface">{item.label}:</span>{' '}
+      <span className="text-on-surface-variant">{formatNumber(item.count)} products</span>
+    </div>
+  );
+};
+
+const ThumbFallback = ({ src, alt }) => {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) {
+    return (
+      <div className="w-9 h-9 rounded bg-surface-container-high border border-border-default flex items-center justify-center text-muted shrink-0">
+        <Package className="w-4 h-4" />
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      onError={() => setFailed(true)}
+      className="w-9 h-9 rounded object-cover border border-border-default bg-surface-container-high shrink-0"
+    />
+  );
+};
 
 export const DashboardPage = () => {
-  const kpis = [
-    {
-      title: 'Total Products',
-      value: '248',
-      unit: 'items',
-      trend: '+14 this month',
-      trendIcon: TrendingUp,
-      subtext: 'Unique SKUs in catalog',
-      icon: Package,
-      iconColor: 'text-primary-container',
-    },
-    {
-      title: 'Total Stock Units',
-      value: '1,842',
-      unit: 'pieces',
-      trend: '+120 units',
-      trendIcon: ArrowUpRight,
-      subtext: 'Shop Floor & Storage',
-      icon: Layers,
-      iconColor: 'text-secondary',
-    },
-    {
-      title: 'Inventory Cost Value',
-      value: '₹4,82,650',
-      unit: '',
-      trend: '₹8,45,200 retail',
-      subtext: '42.9% gross margin',
-      icon: IndianRupee,
-      iconColor: 'text-[#724400]',
-    },
-    {
-      title: 'Low Stock Alerts',
-      value: '12',
-      unit: 'items',
-      trend: '3 out of stock',
-      trendIcon: AlertTriangle,
-      trendColor: 'text-error',
-      subtext: 'Requires replenishment',
-      icon: AlertTriangle,
-      iconColor: 'text-error',
-    },
-  ];
+  const { addToast } = useToast();
+  const { setSummary: setGlobalSummary } = useInventory();
 
-  const recentProducts = [
-    { id: '1', name: 'Brass Ganesha Idol 8-inch', category: 'Showpieces', qty: 18, price: '₹2,450', status: 'in-stock' },
-    { id: '2', name: 'Ceramic Lotus Aroma Diffuser', category: 'Aroma', qty: 2, price: '₹799', status: 'low-stock' },
-    { id: '3', name: 'Handcrafted Antique Lantern', category: 'Lamps', qty: 0, price: '₹1,299', status: 'out-of-stock' },
-    { id: '4', name: 'Carved Sandalwood Incense Box', category: 'Aroma', qty: 24, price: '₹450', status: 'in-stock' },
-  ];
+  const [overview, setOverview] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
+
+  const loadDashboard = useCallback(async () => {
+    try {
+      setIsLoading(true);
+      setFetchError('');
+      const res = await dashboardService.getOverview();
+      if (res?.data) {
+        setOverview(res.data);
+        if (res.data.summary) {
+          setGlobalSummary(res.data.summary);
+        }
+      }
+    } catch (err) {
+      const msg = err.response?.data?.message || err.message || 'Failed to load dashboard overview.';
+      setFetchError(msg);
+      addToast({
+        type: 'error',
+        title: 'Dashboard Load Failed',
+        message: msg,
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  }, [addToast, setGlobalSummary]);
+
+  useEffect(() => {
+    loadDashboard();
+  }, [loadDashboard]);
+
+  const summary = overview?.summary;
+  const stockDistribution = overview?.stockDistribution || [];
+  const categoryDistribution = overview?.categoryDistribution || [];
+  const recentProducts = overview?.recentProducts || [];
+  const lowStockAlerts = overview?.lowStockAlerts || [];
+  const recentActivity = overview?.recentActivity || [];
+
+  const nonZeroStatusData = stockDistribution.filter((item) => item.count > 0);
+  const hasProducts = (summary?.totalProducts || 0) > 0;
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
@@ -72,23 +179,32 @@ export const DashboardPage = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-primary-container animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-primary-container" />
             <span className="font-label-sm text-label-sm uppercase tracking-wider text-muted font-medium">
-              Real-time Ledger
+              Live Inventory Metrics
             </span>
           </div>
           <h1 className="font-headline-xl text-headline-xl text-on-surface tracking-tight font-semibold mt-0.5">
             Overview
           </h1>
           <p className="font-body-md text-on-surface-variant">
-            Here’s what’s happening with your inventory today.
+            Real-time snapshot of your active shop catalog, valuations, and recent stock movements.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <Link to="/products">
-            <Button variant="outline" size="sm" iconLeft={Filter}>
-              View Inventory
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            variant="outline"
+            size="sm"
+            iconLeft={RotateCw}
+            onClick={loadDashboard}
+            disabled={isLoading}
+          >
+            Refresh
+          </Button>
+          <Link to="/transactions">
+            <Button variant="outline" size="sm" iconLeft={History}>
+              Stock Ledger
             </Button>
           </Link>
           <Link to="/products">
@@ -99,142 +215,519 @@ export const DashboardPage = () => {
         </div>
       </div>
 
-      {/* KPI Stats Grid (4 Cards) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {kpis.map((kpi, idx) => {
-          const Icon = kpi.icon;
-          const TrendIcon = kpi.trendIcon;
-          return (
-            <Card key={idx} hoverable className="p-4 flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="font-label-sm text-label-sm uppercase tracking-wider text-muted font-medium">
-                    {kpi.title}
-                  </span>
-                  <Icon className={`w-4 h-4 ${kpi.iconColor}`} />
-                </div>
-                <div className="mt-3 flex items-baseline gap-1.5">
-                  <span className="font-headline-xl text-headline-xl font-semibold text-on-surface tabular-nums">
-                    {kpi.value}
-                  </span>
-                  {kpi.unit && (
-                    <span className="font-body-sm text-body-sm text-muted">
-                      {kpi.unit}
-                    </span>
-                  )}
-                </div>
-              </div>
+      {/* Error State */}
+      {fetchError && (
+        <div
+          role="alert"
+          className="p-4 rounded-lg bg-error-container/40 border border-error/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-error"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-label-md font-semibold">Unable to load dashboard analytics</p>
+              <p className="font-body-sm text-on-surface-variant mt-0.5">{fetchError}</p>
+            </div>
+          </div>
+          <Button variant="outline" size="sm" onClick={loadDashboard} className="shrink-0">
+            Retry
+          </Button>
+        </div>
+      )}
 
-              <div className="mt-4 pt-3 border-t border-border-default flex items-center justify-between text-label-sm">
-                <span className={`inline-flex items-center gap-1 font-medium ${kpi.trendColor || 'text-primary-container'}`}>
-                  {TrendIcon && <TrendIcon className="w-3.5 h-3.5" />}
-                  <span>{kpi.trend}</span>
+      {/* KPI Metrics Grid */}
+      {isLoading ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <CardSkeleton key={i} />
+          ))}
+        </div>
+      ) : summary ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {/* Total Products */}
+          <Card hoverable className="p-4 flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-label-sm uppercase tracking-wider text-muted font-medium">
+                Total Products
+              </span>
+              <Package className="w-4 h-4 text-primary-container" />
+            </div>
+            <div className="mt-3 flex items-baseline gap-1.5">
+              <span className="text-headline-xl font-semibold text-on-surface tabular-nums">
+                {formatNumber(summary.totalProducts)}
+              </span>
+              <span className="text-body-sm text-muted">active items</span>
+            </div>
+            <div className="mt-3 pt-2.5 border-t border-border-default flex items-center justify-between text-label-sm text-muted">
+              <span>{formatNumber(summary.inStockCount)} in healthy stock</span>
+              <Link to="/products" className="text-primary-container hover:underline font-medium">
+                View catalog
+              </Link>
+            </div>
+          </Card>
+
+          {/* Total Stock Units */}
+          <Card hoverable className="p-4 flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-label-sm uppercase tracking-wider text-muted font-medium">
+                Total Stock Units
+              </span>
+              <Layers className="w-4 h-4 text-primary-container" />
+            </div>
+            <div className="mt-3 flex items-baseline gap-1.5">
+              <span className="text-headline-xl font-semibold text-on-surface tabular-nums">
+                {formatNumber(summary.totalStockUnits)}
+              </span>
+              <span className="text-body-sm text-muted">pieces</span>
+            </div>
+            <div className="mt-3 pt-2.5 border-t border-border-default flex items-center justify-between text-label-sm text-muted">
+              <span>Active products only</span>
+              <span>Excludes archived</span>
+            </div>
+          </Card>
+
+          {/* Inventory Cost Value */}
+          <Card hoverable className="p-4 flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-label-sm uppercase tracking-wider text-muted font-medium">
+                Inventory Cost Value
+              </span>
+              <IndianRupee className="w-4 h-4 text-on-surface-variant" />
+            </div>
+            <div className="mt-3">
+              <span className="text-headline-xl font-semibold text-on-surface tabular-nums">
+                {formatCurrency(summary.inventoryCostValue)}
+              </span>
+            </div>
+            <div className="mt-3 pt-2.5 border-t border-border-default text-label-sm text-muted">
+              Sum of quantity × cost price
+            </div>
+          </Card>
+
+          {/* Estimated Selling Value */}
+          <Card hoverable className="p-4 flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-label-sm uppercase tracking-wider text-muted font-medium">
+                Estimated Selling Value
+              </span>
+              <IndianRupee className="w-4 h-4 text-primary-container" />
+            </div>
+            <div className="mt-3">
+              <span className="text-headline-xl font-semibold text-primary-container tabular-nums">
+                {formatCurrency(summary.estimatedSellingValue)}
+              </span>
+            </div>
+            <div className="mt-3 pt-2.5 border-t border-border-default text-label-sm text-muted">
+              Sum of quantity × selling price
+            </div>
+          </Card>
+
+          {/* Potential Gross Margin (explicitly distinguished from realized profit) */}
+          <Card hoverable className="p-4 flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-label-sm uppercase tracking-wider text-muted font-medium">
+                Potential Gross Margin
+              </span>
+              <TrendingUp className="w-4 h-4 text-primary-container" />
+            </div>
+            <div className="mt-3 flex items-baseline gap-2 flex-wrap">
+              <span
+                className={`text-headline-xl font-semibold tabular-nums ${
+                  summary.potentialGrossMargin < 0 ? 'text-error' : 'text-on-surface'
+                }`}
+              >
+                {formatCurrency(summary.potentialGrossMargin)}
+              </span>
+              <Badge variant={summary.potentialGrossMargin < 0 ? 'out-of-stock' : 'in-stock'} size="sm" className="tabular-nums">
+                {summary.potentialGrossMarginPercent}%
+              </Badge>
+            </div>
+            <div className="mt-3 pt-2.5 border-t border-border-default text-label-sm text-muted">
+              Unrealized estimate — not realized sales profit
+            </div>
+          </Card>
+
+          {/* Low Stock & Out of Stock */}
+          <Card hoverable className="p-4 flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-label-sm uppercase tracking-wider text-muted font-medium">
+                Stock Health Alerts
+              </span>
+              <AlertTriangle className="w-4 h-4 text-warning" />
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <Link
+                to="/products?status=low-stock"
+                className="p-2 rounded bg-[#fdf4e7] border border-[#f9e2b8] hover:opacity-90 transition-opacity"
+              >
+                <span className="text-label-sm text-[#c27803] block font-medium">Low Stock</span>
+                <span className="text-headline-md font-semibold text-[#c27803] tabular-nums">
+                  {formatNumber(summary.lowStockCount)}
                 </span>
-                <span className="text-muted">{kpi.subtext}</span>
-              </div>
-            </Card>
-          );
-        })}
-      </div>
+              </Link>
+              <Link
+                to="/products?status=out-of-stock"
+                className="p-2 rounded bg-[#fdece9] border border-[#f9cbc3] hover:opacity-90 transition-opacity"
+              >
+                <span className="text-label-sm text-[#d33b27] block font-medium">Out of Stock</span>
+                <span className="text-headline-md font-semibold text-[#d33b27] tabular-nums">
+                  {formatNumber(summary.outOfStockCount)}
+                </span>
+              </Link>
+            </div>
+            <div className="mt-3 pt-2.5 border-t border-border-default flex items-center justify-between text-label-sm text-muted">
+              <span>Products needing replenishment</span>
+              <Link to="/low-stock" className="text-primary-container hover:underline font-medium">
+                Review
+              </Link>
+            </div>
+          </Card>
+        </div>
+      ) : null}
 
-      {/* Main Grid: Inventory Breakdown & Quick Activity */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Recent Product Feed */}
-        <div className="lg:col-span-2">
-          <Card className="h-full flex flex-col justify-between">
+      {/* Charts Row */}
+      {isLoading ? (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <Card className="p-5 space-y-3">
+            <Skeleton variant="text" className="w-1/2 h-4" />
+            <Skeleton className="w-full h-56" />
+          </Card>
+          <Card className="p-5 space-y-3 lg:col-span-2">
+            <Skeleton variant="text" className="w-1/3 h-4" />
+            <Skeleton className="w-full h-56" />
+          </Card>
+        </div>
+      ) : hasProducts ? (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Stock Status Distribution Donut */}
+          <Card className="flex flex-col">
             <CardHeader>
               <div>
-                <CardTitle>Recent Products</CardTitle>
-                <p className="font-body-sm text-muted mt-0.5">
-                  Latest items added or audited in your shop
-                </p>
+                <CardTitle>Stock Distribution</CardTitle>
+                <p className="text-body-sm text-muted mt-0.5">Active products by stock status</p>
               </div>
-              <Link to="/products" className="font-label-md text-primary-container hover:underline flex items-center gap-1">
-                <span>View all</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </Link>
             </CardHeader>
-            <CardContent className="p-0">
-              <div className="divide-y divide-border-default">
-                {recentProducts.map((p) => (
-                  <div key={p.id} className="p-4 flex items-center justify-between hover:bg-surface-canvas transition-colors">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded bg-surface-container-high border border-border-default flex items-center justify-center text-muted shrink-0">
-                        <Package className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <h4 className="font-label-md font-semibold text-on-surface truncate">
-                          {p.name}
-                        </h4>
-                        <span className="font-body-sm text-muted">
-                          {p.category}
-                        </span>
-                      </div>
-                    </div>
+            <CardContent className="p-4 flex-1 flex flex-col justify-between">
+              <div className="h-52 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={nonZeroStatusData}
+                      dataKey="count"
+                      nameKey="label"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={55}
+                      outerRadius={80}
+                      paddingAngle={2}
+                      stroke="none"
+                    >
+                      {nonZeroStatusData.map((entry) => (
+                        <Cell key={entry.key} fill={STATUS_COLORS[entry.key] || '#64748b'} />
+                      ))}
+                    </Pie>
+                    <Tooltip content={<StatusTooltip />} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
 
-                    <div className="flex items-center gap-4 shrink-0">
-                      <div className="text-right">
-                        <span className="font-tabular-md font-semibold text-on-surface block">
-                          {p.price}
-                        </span>
-                        <span className="font-body-sm text-muted block tabular-nums">
-                          {p.qty} in stock
-                        </span>
-                      </div>
-                      <Badge variant={p.status} dot>
-                        {p.status === 'in-stock' ? 'In Stock' : p.status === 'low-stock' ? 'Low' : 'Out'}
-                      </Badge>
-                    </div>
+              <div className="space-y-2 pt-3 border-t border-border-default">
+                {stockDistribution.map((item) => (
+                  <div key={item.key} className="flex items-center justify-between text-body-sm">
+                    <span className="flex items-center gap-2 text-on-surface-variant">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full"
+                        style={{ backgroundColor: STATUS_COLORS[item.key] }}
+                      />
+                      {item.label}
+                    </span>
+                    <span className="font-semibold text-on-surface tabular-nums">
+                      {formatNumber(item.count)}
+                    </span>
                   </div>
                 ))}
               </div>
             </CardContent>
           </Card>
-        </div>
 
-        {/* Categories Quick List */}
-        <div>
-          <Card className="h-full flex flex-col justify-between">
+          {/* Category Valuation Bar Chart */}
+          <Card className="lg:col-span-2 flex flex-col">
             <CardHeader>
-              <CardTitle>Stock Distribution</CardTitle>
-              <Link to="/categories" className="font-label-sm text-primary-container hover:underline">
-                Manage
+              <div>
+                <CardTitle>Category Inventory Valuation</CardTitle>
+                <p className="text-body-sm text-muted mt-0.5">
+                  Cost value vs. estimated selling value (₹) across active categories
+                </p>
+              </div>
+              <Link to="/categories" className="text-label-sm text-primary-container hover:underline">
+                Manage categories
               </Link>
             </CardHeader>
-            <CardContent className="p-4 space-y-3">
-              {[
-                { name: 'Showpieces & Idols', count: 94, pct: 40 },
-                { name: 'Aroma & Diffusers', count: 52, pct: 25 },
-                { name: 'Lamps & Lighting', count: 46, pct: 20 },
-                { name: 'Home Décor & Art', count: 34, pct: 15 },
-              ].map((c) => (
-                <div key={c.name} className="space-y-1">
-                  <div className="flex justify-between text-body-sm">
-                    <span className="font-medium text-on-surface">{c.name}</span>
-                    <span className="text-muted tabular-nums">{c.count} items</span>
-                  </div>
-                  <div className="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
-                    <div 
-                      className="h-full bg-primary-container rounded-full" 
-                      style={{ width: `${c.pct}%` }} 
-                    />
-                  </div>
+            <CardContent className="p-4 flex-1">
+              {categoryDistribution.length === 0 ? (
+                <EmptyState
+                  title="No category data yet"
+                  description="Assign products to categories to see valuation breakdowns."
+                />
+              ) : (
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={categoryDistribution}
+                      margin={{ top: 8, right: 12, left: 0, bottom: 20 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e9e9e7" vertical={false} />
+                      <XAxis
+                        dataKey="category"
+                        tick={{ fill: '#64748b', fontSize: 11 }}
+                        tickLine={false}
+                        axisLine={{ stroke: '#e9e9e7' }}
+                        interval={0}
+                        angle={-15}
+                        textAnchor="end"
+                        height={50}
+                      />
+                      <YAxis
+                        tick={{ fill: '#64748b', fontSize: 11 }}
+                        tickLine={false}
+                        axisLine={false}
+                        tickFormatter={(v) => `₹${v >= 1000 ? `${Math.round(v / 1000)}k` : v}`}
+                      />
+                      <Tooltip content={<CurrencyTooltip />} />
+                      <Bar dataKey="costValue" name="Cost Value" fill="#94a39b" radius={[4, 4, 0, 0]} maxBarSize={32} />
+                      <Bar dataKey="sellingValue" name="Est. Selling Value" fill="#24583e" radius={[4, 4, 0, 0]} maxBarSize={32} />
+                    </BarChart>
+                  </ResponsiveContainer>
                 </div>
-              ))}
-
-              <div className="pt-3 border-t border-border-default">
-                <Link to="/low-stock" className="flex items-center justify-between p-2.5 rounded bg-error-container/40 border border-error/20 hover:bg-error-container/60 transition-colors">
-                  <div className="flex items-center gap-2 text-error">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                    <span className="font-label-md font-semibold">12 items need restock</span>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-error" />
-                </Link>
-              </div>
+              )}
             </CardContent>
           </Card>
         </div>
-      </div>
+      ) : !fetchError ? (
+        <EmptyState
+          icon={Package}
+          title="No active products in inventory"
+          description="Add your first gift or home décor product to unlock live stock metrics, valuations, and charts."
+          action={
+            <Link to="/products">
+              <Button variant="primary" size="sm" iconLeft={Plus}>
+                Go to Products
+              </Button>
+            </Link>
+          }
+        />
+      ) : null}
+
+      {/* Category Distribution Breakdown Table */}
+      {!isLoading && categoryDistribution.length > 0 && (
+        <Card className="overflow-hidden">
+          <CardHeader>
+            <div>
+              <CardTitle>Category Breakdown</CardTitle>
+              <p className="text-body-sm text-muted mt-0.5">
+                Units and valuation across active merchandise categories
+              </p>
+            </div>
+          </CardHeader>
+          <Table containerClassName="rounded-none border-0 border-t border-border-default">
+            <TableHeader>
+              <TableRow density="compact">
+                <TableHead>Category</TableHead>
+                <TableHead align="right">Products</TableHead>
+                <TableHead align="right">Stock Units</TableHead>
+                <TableHead align="right">Share</TableHead>
+                <TableHead align="right">Cost Value</TableHead>
+                <TableHead align="right">Est. Selling Value</TableHead>
+                <TableHead align="right">Potential Margin</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {categoryDistribution.map((cat) => (
+                <TableRow key={cat.category}>
+                  <TableCell className="font-medium text-on-surface">
+                    <Link
+                      to={`/products?category=${encodeURIComponent(cat.category)}`}
+                      className="hover:text-primary-container hover:underline"
+                    >
+                      {cat.category}
+                    </Link>
+                  </TableCell>
+                  <TableCell align="right" tabular>{formatNumber(cat.productCount)}</TableCell>
+                  <TableCell align="right" tabular>{formatNumber(cat.stockUnits)}</TableCell>
+                  <TableCell align="right" tabular className="text-muted">{cat.sharePct}%</TableCell>
+                  <TableCell align="right" tabular>{formatCurrency(cat.costValue)}</TableCell>
+                  <TableCell align="right" tabular className="font-medium text-on-surface">
+                    {formatCurrency(cat.sellingValue)}
+                  </TableCell>
+                  <TableCell
+                    align="right"
+                    tabular
+                    className={`font-semibold ${
+                      cat.potentialGrossMargin < 0 ? 'text-error' : 'text-primary-container'
+                    }`}
+                  >
+                    {formatCurrency(cat.potentialGrossMargin)}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+
+      {/* Feeds Row: Recent Products, Low Stock Alerts & Recent Stock Activity */}
+      {isLoading ? (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Card className="overflow-hidden">
+            <Table containerClassName="border-0">
+              <TableBody>
+                <TableRowSkeleton columns={3} />
+                <TableRowSkeleton columns={3} />
+                <TableRowSkeleton columns={3} />
+              </TableBody>
+            </Table>
+          </Card>
+          <Card className="overflow-hidden">
+            <Table containerClassName="border-0">
+              <TableBody>
+                <TableRowSkeleton columns={3} />
+                <TableRowSkeleton columns={3} />
+                <TableRowSkeleton columns={3} />
+              </TableBody>
+            </Table>
+          </Card>
+        </div>
+      ) : hasProducts || recentActivity.length > 0 ? (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Recent Products */}
+          <Card className="flex flex-col">
+            <CardHeader>
+              <CardTitle>Recent Products</CardTitle>
+              <Link to="/products" className="text-label-sm text-primary-container hover:underline flex items-center gap-0.5">
+                View all <ChevronRight className="w-3.5 h-3.5" />
+              </Link>
+            </CardHeader>
+            <CardContent className="p-0 flex-1">
+              {recentProducts.length === 0 ? (
+                <p className="p-4 text-body-sm text-muted italic">No active products yet.</p>
+              ) : (
+                <div className="divide-y divide-border-default">
+                  {recentProducts.map((p) => (
+                    <div key={p.id} className="p-3.5 flex items-center justify-between gap-3 hover:bg-surface-canvas transition-colors">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <ThumbFallback src={p.imageUrl} alt={p.name} />
+                        <div className="min-w-0">
+                          <p className="text-label-md font-semibold text-on-surface truncate">{p.name}</p>
+                          <p className="text-label-sm text-muted truncate">{p.category}</p>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="text-body-sm font-semibold text-on-surface tabular-nums">
+                          {formatCurrency(p.sellingPrice)}
+                        </p>
+                        <Badge variant={p.stockStatus || 'out-of-stock'} size="sm" dot>
+                          {p.quantity} left
+                        </Badge>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Low / Out of Stock Alerts */}
+          <Card className="flex flex-col">
+            <CardHeader>
+              <CardTitle>Needs Attention</CardTitle>
+              <Link to="/low-stock" className="text-label-sm text-primary-container hover:underline flex items-center gap-0.5">
+                View all <ChevronRight className="w-3.5 h-3.5" />
+              </Link>
+            </CardHeader>
+            <CardContent className="p-0 flex-1">
+              {lowStockAlerts.length === 0 ? (
+                <div className="p-5 text-center space-y-1">
+                  <p className="text-body-sm font-medium text-primary-container">All stock levels are healthy</p>
+                  <p className="text-label-sm text-muted">No active products are low or out of stock.</p>
+                </div>
+              ) : (
+                <div className="divide-y divide-border-default">
+                  {lowStockAlerts.map((p) => {
+                    const isOut = p.stockStatus === 'out-of-stock';
+                    return (
+                      <div key={p.id} className="p-3.5 flex items-center justify-between gap-3 hover:bg-surface-canvas transition-colors">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {isOut ? (
+                            <XCircle className="w-4 h-4 text-error shrink-0" />
+                          ) : (
+                            <AlertTriangle className="w-4 h-4 text-warning shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-label-md font-semibold text-on-surface truncate">{p.name}</p>
+                            <p className="text-label-sm text-muted tabular-nums">
+                              Alert at ≤ {p.lowStockThreshold} units
+                            </p>
+                          </div>
+                        </div>
+                        <Badge variant={p.stockStatus || 'out-of-stock'} size="sm" dot>
+                          {STATUS_LABELS[p.stockStatus] || p.stockStatus}: {p.quantity}
+                        </Badge>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Recent Stock Activity (Transaction Ledger) */}
+          <Card className="flex flex-col">
+            <CardHeader>
+              <CardTitle>Recent Stock Activity</CardTitle>
+              <Link to="/transactions" className="text-label-sm text-primary-container hover:underline flex items-center gap-0.5">
+                Full ledger <ChevronRight className="w-3.5 h-3.5" />
+              </Link>
+            </CardHeader>
+            <CardContent className="p-0 flex-1">
+              {recentActivity.length === 0 ? (
+                <p className="p-4 text-body-sm text-muted italic">No stock movements recorded yet.</p>
+              ) : (
+                <div className="divide-y divide-border-default">
+                  {recentActivity.map((tx) => {
+                    const meta = TX_LABELS[tx.transactionType] || { label: tx.transactionType, variant: 'neutral' };
+                    const isPositive = tx.changeAmount > 0;
+                    return (
+                      <div key={tx.id} className="p-3.5 space-y-1 hover:bg-surface-canvas transition-colors">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-label-md font-semibold text-on-surface truncate">
+                              {tx.product?.name || 'Unknown product'}
+                            </span>
+                            {tx.product?.isArchived && (
+                              <Badge variant="secondary" size="sm">Archived</Badge>
+                            )}
+                          </div>
+                          <span className={`text-body-sm font-semibold tabular-nums shrink-0 ${isPositive ? 'text-[#24583e]' : 'text-error'}`}>
+                            {isPositive ? `+${tx.changeAmount}` : tx.changeAmount}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-label-sm text-muted">
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <Badge variant={meta.variant} size="sm">{meta.label}</Badge>
+                            <span className="truncate">{tx.reason || '—'}</span>
+                          </span>
+                          <span className="whitespace-nowrap tabular-nums">
+                            {formatDateTime(tx.createdAt)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
     </div>
   );
 };

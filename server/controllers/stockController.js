@@ -574,61 +574,113 @@ const getProductTransactions = async (req, res, next) => {
 };
 
 /**
+ * Compute authoritative live inventory summary from active (non-archived) products.
+ * Single source of truth reused by both /api/stock/summary and /api/dashboard/*.
+ */
+const computeActiveInventorySummary = async () => {
+  const [summary] = await Product.aggregate([
+    { $match: { isArchived: { $ne: true } } },
+    {
+      $group: {
+        _id: null,
+        totalProducts: { $sum: 1 },
+        totalStockUnits: { $sum: { $ifNull: ['$quantity', 0] } },
+        outOfStockCount: {
+          $sum: { $cond: [{ $eq: [{ $ifNull: ['$quantity', 0] }, 0] }, 1, 0] },
+        },
+        lowStockCount: {
+          $sum: {
+            $cond: [
+              {
+                $and: [
+                  { $gt: [{ $ifNull: ['$quantity', 0] }, 0] },
+                  {
+                    $lte: [
+                      { $ifNull: ['$quantity', 0] },
+                      { $ifNull: ['$lowStockThreshold', DEFAULT_LOW_STOCK_THRESHOLD] },
+                    ],
+                  },
+                ],
+              },
+              1,
+              0,
+            ],
+          },
+        },
+        inStockCount: {
+          $sum: {
+            $cond: [
+              {
+                $gt: [
+                  { $ifNull: ['$quantity', 0] },
+                  { $ifNull: ['$lowStockThreshold', DEFAULT_LOW_STOCK_THRESHOLD] },
+                ],
+              },
+              1,
+              0,
+            ],
+          },
+        },
+        inventoryCostValue: {
+          $sum: {
+            $multiply: [
+              { $ifNull: ['$quantity', 0] },
+              { $ifNull: ['$costPrice', 0] },
+            ],
+          },
+        },
+        estimatedSellingValue: {
+          $sum: {
+            $multiply: [
+              { $ifNull: ['$quantity', 0] },
+              { $ifNull: ['$sellingPrice', 0] },
+            ],
+          },
+        },
+      },
+    },
+  ]);
+
+  const totalProducts = summary?.totalProducts || 0;
+  const totalStockUnits = summary?.totalStockUnits || 0;
+  const outOfStockCount = summary?.outOfStockCount || 0;
+  const lowStockCount = summary?.lowStockCount || 0;
+  const inStockCount =
+    summary?.inStockCount !== undefined
+      ? summary.inStockCount
+      : Math.max(0, totalProducts - lowStockCount - outOfStockCount);
+  const inventoryCostValue = Math.round((summary?.inventoryCostValue || 0) * 100) / 100;
+  const estimatedSellingValue = Math.round((summary?.estimatedSellingValue || 0) * 100) / 100;
+  const potentialGrossMargin = Math.round((estimatedSellingValue - inventoryCostValue) * 100) / 100;
+  const potentialGrossMarginPercent =
+    estimatedSellingValue > 0
+      ? Math.round((potentialGrossMargin / estimatedSellingValue) * 1000) / 10
+      : 0;
+
+  return {
+    totalProducts,
+    totalStockUnits,
+    inStockCount,
+    lowStockCount,
+    outOfStockCount,
+    inventoryCostValue,
+    estimatedSellingValue,
+    potentialGrossMargin,
+    potentialGrossMarginPercent,
+  };
+};
+
+/**
  * GET /api/stock/summary
  * Computes live inventory totals and valuations strictly from active (non-archived) products.
  */
 const getStockSummary = async (req, res, next) => {
   try {
     if (!ensureDbConnected(res)) return;
-
-    const [summary] = await Product.aggregate([
-      { $match: { isArchived: { $ne: true } } },
-      {
-        $group: {
-          _id: null,
-          totalProducts: { $sum: 1 },
-          totalStockUnits: { $sum: '$quantity' },
-          outOfStockCount: {
-            $sum: { $cond: [{ $eq: ['$quantity', 0] }, 1, 0] },
-          },
-          lowStockCount: {
-            $sum: {
-              $cond: [
-                {
-                  $and: [
-                    { $gt: ['$quantity', 0] },
-                    { $lte: ['$quantity', { $ifNull: ['$lowStockThreshold', DEFAULT_LOW_STOCK_THRESHOLD] }] },
-                  ],
-                },
-                1,
-                0,
-              ],
-            },
-          },
-          inventoryCostValue: {
-            $sum: { $multiply: ['$quantity', '$costPrice'] },
-          },
-          estimatedSellingValue: {
-            $sum: { $multiply: ['$quantity', '$sellingPrice'] },
-          },
-        },
-      },
-    ]);
-
-    const inventoryCostValue = summary?.inventoryCostValue || 0;
-    const estimatedSellingValue = summary?.estimatedSellingValue || 0;
-
+    const data = await computeActiveInventorySummary();
     res.status(200).json({
       success: true,
-      data: {
-        totalProducts: summary?.totalProducts || 0,
-        totalStockUnits: summary?.totalStockUnits || 0,
-        lowStockCount: summary?.lowStockCount || 0,
-        outOfStockCount: summary?.outOfStockCount || 0,
-        inventoryCostValue,
-        estimatedSellingValue,
-        potentialGrossMargin: estimatedSellingValue - inventoryCostValue,
-      },
+      data,
     });
   } catch (error) {
     next(error);
@@ -640,7 +692,9 @@ module.exports = {
   getTransactions,
   getProductTransactions,
   getStockSummary,
+  computeActiveInventorySummary,
   SUGGESTED_REASONS,
   VALID_TRANSACTION_TYPES,
   serializeTransaction,
+  serializeProduct,
 };

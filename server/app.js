@@ -7,6 +7,7 @@ const authRoutes = require('./routes/authRoutes');
 const categoryRoutes = require('./routes/categoryRoutes');
 const productRoutes = require('./routes/productRoutes');
 const stockRoutes = require('./routes/stockRoutes');
+const dashboardRoutes = require('./routes/dashboardRoutes');
 
 const app = express();
 
@@ -96,6 +97,9 @@ app.use('/api/products', productRoutes);
 
 // Stock Adjustments & Transaction Ledger Routes
 app.use('/api/stock', stockRoutes);
+
+// Dashboard & Inventory Analytics Routes
+app.use('/api/dashboard', dashboardRoutes);
 
 // Centralized 404 & Error Handling
 app.use(notFound);

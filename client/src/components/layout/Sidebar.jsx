@@ -12,6 +12,7 @@ import {
   Store
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useInventory } from '../../context/InventoryContext';
 
 /**
  * Stitch-inspired 240px Fixed Utility Sidebar
@@ -20,6 +21,10 @@ import { useAuth } from '../../context/AuthContext';
 export const Sidebar = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const { summary } = useInventory();
+
+  const lowStockCount = summary?.lowStockCount ?? 0;
+  const outOfStockCount = summary?.outOfStockCount ?? 0;
 
   const navLinks = [
     {
@@ -32,7 +37,8 @@ export const Sidebar = ({ isOpen, onClose }) => {
           name: 'Low Stock', 
           path: '/low-stock', 
           icon: AlertTriangle, 
-          badge: '12',
+          badge: lowStockCount > 0 ? String(lowStockCount) : null,
+          badgeTitle: `${lowStockCount} low stock${outOfStockCount > 0 ? `, ${outOfStockCount} out of stock` : ''}`,
           badgeVariant: 'error'
         },
         { name: 'Stock Ledger', path: '/transactions', icon: History },
@@ -134,7 +140,10 @@ export const Sidebar = ({ isOpen, onClose }) => {
                         </div>
 
                         {item.badge && (
-                          <span className="px-1.5 py-0.5 rounded bg-error-container text-error font-tabular-sm text-tabular-sm font-semibold">
+                          <span
+                            title={item.badgeTitle}
+                            className="px-1.5 py-0.5 rounded bg-error-container text-error font-tabular-sm text-tabular-sm font-semibold tabular-nums"
+                          >
                             {item.badge}
                           </span>
                         )}

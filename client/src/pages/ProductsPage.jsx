@@ -29,6 +29,7 @@ import ProductDetailDrawer from '../components/products/ProductDetailDrawer';
 import DeleteProductModal from '../components/products/DeleteProductModal';
 import StockAdjustModal from '../components/products/StockAdjustModal';
 import { useToast } from '../context/ToastContext';
+import { useInventory } from '../context/InventoryContext';
 import productService from '../services/productService';
 import categoryService from '../services/categoryService';
 import stockService from '../services/stockService';
@@ -91,6 +92,7 @@ const ProductThumb = ({ src, alt, className = 'w-10 h-10', iconClassName = 'w-4 
 
 export const ProductsPage = () => {
   const { addToast } = useToast();
+  const { refreshSummary } = useInventory();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Read filter state from URL query parameters for consistent refresh/navigation behavior
@@ -414,14 +416,14 @@ export const ProductsPage = () => {
         if (!uploaded) {
           // Keep drawer open in Edit mode pointing to the newly saved product so user can retry upload
           setEditingProduct(savedProduct);
-          await Promise.all([loadProducts(), loadCategories()]);
+          await Promise.all([loadProducts(), loadCategories(), refreshSummary()]);
           return;
         }
       }
 
       setIsFormOpen(false);
       setEditingProduct(null);
-      await Promise.all([loadProducts(), loadCategories()]);
+      await Promise.all([loadProducts(), loadCategories(), refreshSummary()]);
     } catch (err) {
       const msg =
         err.response?.data?.message ||
@@ -474,7 +476,7 @@ export const ProductsPage = () => {
         message: res?.message || 'Inventory quantity updated and logged.',
       });
 
-      await loadProducts();
+      await Promise.all([loadProducts(), refreshSummary()]);
     } catch (err) {
       const msg = err.response?.data?.message || 'Failed to adjust stock.';
       setAdjustError(msg);
@@ -506,8 +508,9 @@ export const ProductsPage = () => {
       // Step back a page if we just removed the last item on a non-first page
       if (products.length === 1 && page > 1) {
         updateParams({ page: page - 1 });
+        await refreshSummary();
       } else {
-        await Promise.all([loadProducts(), loadCategories()]);
+        await Promise.all([loadProducts(), loadCategories(), refreshSummary()]);
       }
     } catch (err) {
       const msg = err.response?.data?.message || 'Failed to archive product.';
