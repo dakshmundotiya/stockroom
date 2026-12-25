@@ -12,6 +12,7 @@ export const STOCK_REASONS = [
 export const TRANSACTION_TYPE_OPTIONS = [
   { value: 'all', label: 'All Types' },
   { value: 'SALE', label: 'Sale' },
+  { value: 'PURCHASE', label: 'Purchase' },
   { value: 'OPENING_BALANCE', label: 'Opening Balance' },
   { value: 'STOCK_ADDED', label: 'Stock Added' },
   { value: 'STOCK_REMOVED', label: 'Stock Removed' },

@@ -18,6 +18,8 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const PosPage = lazy(() => import('./pages/PosPage'));
 const SalesPage = lazy(() => import('./pages/SalesPage'));
 const ReportsPage = lazy(() => import('./pages/ReportsPage'));
+const SuppliersPage = lazy(() => import('./pages/SuppliersPage'));
+const PurchasesPage = lazy(() => import('./pages/PurchasesPage'));
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 
@@ -47,6 +49,8 @@ export default function App() {
                     <Route path="/pos" element={<PosPage />} />
                     <Route path="/sales" element={<SalesPage />} />
                     <Route path="/reports" element={<ReportsPage />} />
+                    <Route path="/suppliers" element={<SuppliersPage />} />
+                    <Route path="/purchases" element={<PurchasesPage />} />
                     <Route path="/products" element={<ProductsPage />} />
                     <Route path="/categories" element={<CategoriesPage />} />
                     <Route path="/low-stock" element={<LowStockPage />} />

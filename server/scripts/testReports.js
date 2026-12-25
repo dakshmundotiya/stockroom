@@ -293,10 +293,10 @@ async function runReportTests() {
     const mov = movRes.responseData.data;
     assert(
       movRes.statusCode === 200 &&
-        mov.byType.length === 5 &&
+        mov.byType.length === 6 &&
         mov.totals.totalUnitsAdded === 10 &&
         mov.totals.totalUnitsRemoved === 5,
-      'Stock movement report aggregates all 5 transaction types accurately'
+      'Stock movement report aggregates all 6 transaction types accurately'
     );
 
     // -------------------------------------------------------------

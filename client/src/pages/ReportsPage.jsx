@@ -51,6 +51,7 @@ const GROUP_OPTIONS = [
 
 const MOVEMENT_LABELS = {
   SALE: { label: 'Sale', variant: 'out-of-stock' },
+  PURCHASE: { label: 'Purchase', variant: 'in-stock' },
   OPENING_BALANCE: { label: 'Opening', variant: 'primary' },
   STOCK_ADDED: { label: 'Added', variant: 'in-stock' },
   STOCK_REMOVED: { label: 'Removed', variant: 'out-of-stock' },
@@ -60,6 +61,7 @@ const MOVEMENT_LABELS = {
 const MOVEMENT_FILTER_OPTIONS = [
   { value: 'all', label: 'All Types' },
   { value: 'SALE', label: 'Sale' },
+  { value: 'PURCHASE', label: 'Purchase' },
   { value: 'STOCK_ADDED', label: 'Stock Added' },
   { value: 'STOCK_REMOVED', label: 'Stock Removed' },
   { value: 'MANUAL_ADJUSTMENT', label: 'Set Quantity' },
@@ -1032,6 +1034,8 @@ export const ReportsPage = () => {
                             <TableCell className="px-2.5 text-body-sm text-on-surface-variant">
                               {tx.invoiceNumber ? (
                                 <span className="font-mono text-primary-container">{tx.invoiceNumber}</span>
+                              ) : tx.purchaseNumber ? (
+                                <span className="font-mono text-primary-container">{tx.purchaseNumber}</span>
                               ) : (
                                 tx.reason || '—'
                               )}

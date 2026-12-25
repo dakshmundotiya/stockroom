@@ -27,6 +27,7 @@ const TYPE_META = {
   STOCK_REMOVED: { label: 'Stock Removed', variant: 'out-of-stock' },
   MANUAL_ADJUSTMENT: { label: 'Set Quantity', variant: 'low-stock' },
   SALE: { label: 'Sale', variant: 'out-of-stock' },
+  PURCHASE: { label: 'Purchase', variant: 'in-stock' },
 };
 
 const formatDateTime = (val) => {
@@ -385,6 +386,11 @@ export const TransactionsPage = () => {
                         {tx.invoiceNumber && (
                           <span className="font-mono text-label-sm text-primary-container block">
                             Invoice: {tx.invoiceNumber}
+                          </span>
+                        )}
+                        {tx.purchaseNumber && (
+                          <span className="font-mono text-label-sm text-primary-container block">
+                            PO: {tx.purchaseNumber}
                           </span>
                         )}
                         {tx.note && (

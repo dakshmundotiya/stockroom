@@ -7,7 +7,7 @@ process.env.JWT_EXPIRES_IN = '1h';
 process.env.COOKIE_NAME = 'stockroom_token';
 
 const app = require('../app');
-const { Product, StockTransaction, Sale } = require('../models');
+const { Product, StockTransaction, Sale, Purchase } = require('../models');
 const dashboardController = require('../controllers/dashboardController');
 const stockController = require('../controllers/stockController');
 
@@ -72,6 +72,9 @@ async function runDashboardTests() {
   const origTxFind = StockTransaction.find;
   const origSaleAggregate = Sale.aggregate;
   const origSaleFind = Sale.find;
+  const origPurchaseAggregate = Purchase.aggregate;
+  const origPurchaseCount = Purchase.countDocuments;
+  const origPurchaseFind = Purchase.find;
 
   try {
     // -------------------------------------------------------------
@@ -277,6 +280,14 @@ async function runDashboardTests() {
         ]);
       },
     });
+    Purchase.aggregate = async () => [{ _id: null, monthPurchaseSpend: 5000, monthReceivedCount: 2, monthUnitsReceived: 12 }];
+    Purchase.countDocuments = async () => 1;
+    Purchase.find = () => ({
+      sort() { return this; },
+      limit() { return this; },
+      populate() { return this; },
+      then(resolve) { resolve([]); },
+    });
 
     capturedPipelines = [];
     Product.aggregate = async (pipeline) => {
@@ -350,6 +361,9 @@ async function runDashboardTests() {
     StockTransaction.find = origTxFind;
     Sale.aggregate = origSaleAggregate;
     Sale.find = origSaleFind;
+    Purchase.aggregate = origPurchaseAggregate;
+    Purchase.countDocuments = origPurchaseCount;
+    Purchase.find = origPurchaseFind;
     server.close();
   }
 

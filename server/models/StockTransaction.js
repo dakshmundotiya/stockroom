@@ -22,7 +22,13 @@ const stockTransactionSchema = new mongoose.Schema(
         },
         {
           validator: function (val) {
-            if (this.transactionType === 'STOCK_ADDED' || this.transactionType === 'OPENING_BALANCE') return val > 0;
+            if (
+              this.transactionType === 'STOCK_ADDED' ||
+              this.transactionType === 'OPENING_BALANCE' ||
+              this.transactionType === 'PURCHASE'
+            ) {
+              return val > 0;
+            }
             if (this.transactionType === 'STOCK_REMOVED' || this.transactionType === 'SALE') return val < 0;
             return true;
           },
@@ -32,6 +38,9 @@ const stockTransactionSchema = new mongoose.Schema(
             }
             if (this.transactionType === 'OPENING_BALANCE') {
               return 'OPENING_BALANCE transaction must have a positive changeAmount';
+            }
+            if (this.transactionType === 'PURCHASE') {
+              return 'PURCHASE transaction must have a positive changeAmount';
             }
             if (this.transactionType === 'STOCK_REMOVED') {
               return 'STOCK_REMOVED transaction must have a negative changeAmount';
@@ -79,13 +88,13 @@ const stockTransactionSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Transaction type is required'],
       enum: {
-        values: ['OPENING_BALANCE', 'STOCK_ADDED', 'STOCK_REMOVED', 'MANUAL_ADJUSTMENT', 'SALE'],
+        values: ['OPENING_BALANCE', 'STOCK_ADDED', 'STOCK_REMOVED', 'MANUAL_ADJUSTMENT', 'SALE', 'PURCHASE'],
         message: '"{VALUE}" is not a recognized transaction type',
       },
     },
     referenceType: {
       type: String,
-      enum: ['SALE', null],
+      enum: ['SALE', 'PURCHASE', null],
       default: null,
     },
     saleId: {
@@ -94,6 +103,16 @@ const stockTransactionSchema = new mongoose.Schema(
       default: null,
     },
     invoiceNumber: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    purchaseId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Purchase',
+      default: null,
+    },
+    purchaseNumber: {
       type: String,
       trim: true,
       default: null,

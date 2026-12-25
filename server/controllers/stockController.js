@@ -14,6 +14,7 @@ const VALID_TRANSACTION_TYPES = [
   'STOCK_REMOVED',
   'MANUAL_ADJUSTMENT',
   'SALE',
+  'PURCHASE',
 ];
 
 const SUGGESTED_REASONS = [
@@ -120,6 +121,8 @@ const serializeTransaction = (doc) => {
     referenceType: obj.referenceType || null,
     saleId: obj.saleId ? String(obj.saleId) : null,
     invoiceNumber: obj.invoiceNumber || null,
+    purchaseId: obj.purchaseId ? String(obj.purchaseId) : null,
+    purchaseNumber: obj.purchaseNumber || null,
     performedBy,
     createdAt: obj.createdAt,
   };
