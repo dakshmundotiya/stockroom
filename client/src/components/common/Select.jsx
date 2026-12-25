@@ -12,6 +12,7 @@ export const Select = React.forwardRef(({
   children,
   size = 'md',
   className = '',
+  style,
   id,
   disabled = false,
   ...props
@@ -37,8 +38,15 @@ export const Select = React.forwardRef(({
           ref={ref}
           id={selectId}
           disabled={disabled}
+          style={{
+            WebkitAppearance: 'none',
+            MozAppearance: 'none',
+            appearance: 'none',
+            backgroundImage: 'none',
+            ...style,
+          }}
           className={`
-            w-full appearance-none whitespace-nowrap rounded bg-surface-container-lowest border transition-all text-on-surface cursor-pointer
+            stockroom-select w-full appearance-none whitespace-nowrap rounded bg-surface-container-lowest border transition-all text-on-surface cursor-pointer
             focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container
             disabled:opacity-50 disabled:bg-surface-recessed disabled:cursor-not-allowed
             ${error ? 'border-error focus:border-error focus:ring-error/20' : 'border-border-default hover:border-border-active'}

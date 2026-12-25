@@ -28,15 +28,22 @@
   height: 6px;
 }
 
-select.appearance-none {
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  appearance: none;
-  background-image: none;
+select.appearance-none,
+select.stockroom-select {
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background-image: none !important;
 }
 
-select.appearance-none::-ms-expand {
+select.appearance-none::-ms-expand,
+select.stockroom-select::-ms-expand {
   display: none;
+}
+
+select.stockroom-select::picker-icon {
+  display: none;
+  content: none;
 }
 
 ::-webkit-scrollbar-track {

@@ -12,7 +12,8 @@ import {
   X,
   Store,
   ShoppingCart,
-  Receipt
+  Receipt,
+  BarChart3
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useInventory } from '../../context/InventoryContext';
@@ -55,6 +56,7 @@ export const Sidebar = ({ isOpen, onClose }) => {
       items: [
         { name: 'POS', path: '/pos', icon: ShoppingCart },
         { name: 'Sales', path: '/sales', icon: Receipt },
+        { name: 'Reports', path: '/reports', icon: BarChart3 },
       ],
     },
     {

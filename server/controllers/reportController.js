@@ -1,0 +1,1055 @@
+const mongoose = require('mongoose');
+const { Product, Sale, StockTransaction, Settings } = require('../models');
+const { computeActiveInventorySummary } = require('./stockController');
+const { computeCategoryDistribution } = require('./dashboardController');
+const { buildCsv, formatDateSlug } = require('../utils/csv');
+
+const PAYMENT_METHODS = Sale.PAYMENT_METHODS || ['CASH', 'UPI', 'CARD', 'OTHER'];
+const VALID_GROUPS = ['day', 'week', 'month'];
+const VALID_BEST_SELLER_SORTS = ['quantity', 'revenue'];
+const VALID_STOCK_STATUSES = ['in-stock', 'low-stock', 'out-of-stock'];
+const VALID_TRANSACTION_TYPES = [
+  'OPENING_BALANCE',
+  'STOCK_ADDED',
+  'STOCK_REMOVED',
+  'MANUAL_ADJUSTMENT',
+  'SALE',
+];
+const VALID_EXPORT_DATASETS = ['sales', 'products', 'inventory', 'transactions'];
+const DEFAULT_LOW_STOCK_THRESHOLD = 5;
+const DEFAULT_PAGE = 1;
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 100;
+const MAX_EXPORT_ROWS = 10000;
+
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const roundMoney = (val) => Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
+
+const ensureDbConnected = (res) => {
+  if (mongoose.connection.readyState !== 1) {
+    res.status(503).json({
+      success: false,
+      error: 'DatabaseUnavailable',
+      message: 'Database is unavailable. Please verify MongoDB Atlas connection.',
+    });
+    return false;
+  }
+  return true;
+};
+
+/**
+ * Parse JavaScript timezone offset (minutes west of UTC, same sign as Date.prototype.getTimezoneOffset()).
+ * Defaults to server's local timezone offset when omitted.
+ */
+const parseTzOffset = (rawOffset) => {
+  if (rawOffset === undefined || rawOffset === null || rawOffset === '') {
+    return new Date().getTimezoneOffset();
+  }
+  const num = Number(rawOffset);
+  if (!Number.isFinite(num) || !Number.isInteger(num) || num < -840 || num > 840) {
+    return null;
+  }
+  return num;
+};
+
+/**
+ * Convert JS getTimezoneOffset() (e.g., -330 for IST UTC+05:30) into MongoDB $dateToString timezone string ("+05:30").
+ */
+const formatOffsetForMongo = (tzOffsetMinutes) => {
+  const eastMinutes = -tzOffsetMinutes;
+  const sign = eastMinutes >= 0 ? '+' : '-';
+  const abs = Math.abs(eastMinutes);
+  const hh = String(Math.floor(abs / 60)).padStart(2, '0');
+  const mm = String(abs % 60).padStart(2, '0');
+  return `${sign}${hh}:${mm}`;
+};
+
+/**
+ * Strictly parse YYYY-MM-DD and confirm calendar validity (rejects e.g. 2026-02-31).
+ */
+const parseDateOnlyParts = (str) => {
+  const match = DATE_ONLY_RE.exec(String(str || '').trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return { year, month, day };
+};
+
+/**
+ * Build timezone-aware inclusive day bounds:
+ * startDate -> 00:00:00.000 in selected timezone
+ * endDate   -> 23:59:59.999 in selected timezone (includes entire end day)
+ */
+const parseDateRange = (query = {}) => {
+  const tzOffset = parseTzOffset(query.tzOffset);
+  if (tzOffset === null) {
+    return {
+      error: 'Invalid timezone offset parameter.',
+      errorType: 'InvalidTimezoneOffset',
+    };
+  }
+
+  let startUtc = null;
+  let endUtc = null;
+
+  if (query.startDate) {
+    const parts = parseDateOnlyParts(query.startDate);
+    if (!parts) {
+      return {
+        error: 'Invalid startDate. Expected format YYYY-MM-DD.',
+        errorType: 'InvalidDateRange',
+      };
+    }
+    startUtc = new Date(
+      Date.UTC(parts.year, parts.month - 1, parts.day, 0, 0, 0, 0) + tzOffset * 60000
+    );
+  }
+
+  if (query.endDate) {
+    const parts = parseDateOnlyParts(query.endDate);
+    if (!parts) {
+      return {
+        error: 'Invalid endDate. Expected format YYYY-MM-DD.',
+        errorType: 'InvalidDateRange',
+      };
+    }
+    endUtc = new Date(
+      Date.UTC(parts.year, parts.month - 1, parts.day, 23, 59, 59, 999) + tzOffset * 60000
+    );
+  }
+
+  if (startUtc && endUtc && startUtc > endUtc) {
+    return {
+      error: 'startDate cannot be later than endDate.',
+      errorType: 'InvalidDateRange',
+    };
+  }
+
+  const dateFilter = {};
+  if (startUtc) dateFilter.$gte = startUtc;
+  if (endUtc) dateFilter.$lte = endUtc;
+
+  return {
+    tzOffset,
+    mongoTimezone: formatOffsetForMongo(tzOffset),
+    startDate: query.startDate ? String(query.startDate).trim() : null,
+    endDate: query.endDate ? String(query.endDate).trim() : null,
+    startUtc,
+    endUtc,
+    dateFilter: Object.keys(dateFilter).length > 0 ? dateFilter : null,
+  };
+};
+
+const getStoreCurrency = async () => {
+  try {
+    const settings = await Settings.findOne({ singletonKey: 'default' }).lean();
+    return settings?.currency || 'INR';
+  } catch {
+    return 'INR';
+  }
+};
+
+const buildProductFilter = (query = {}) => {
+  const { search = '', category = '', status = '', includeArchived = 'false' } = query;
+  const filter = {};
+  const includeArch = String(includeArchived).toLowerCase() === 'true';
+  if (!includeArch) {
+    filter.isArchived = { $ne: true };
+  }
+
+  const trimmedSearch = String(search).trim();
+  if (trimmedSearch) {
+    const rx = new RegExp(escapeRegex(trimmedSearch), 'i');
+    filter.$or = [{ name: rx }, { sku: rx }, { category: rx }];
+  }
+
+  const trimmedCategory = String(category).trim();
+  if (trimmedCategory && trimmedCategory.toLowerCase() !== 'all') {
+    filter.category = trimmedCategory;
+  }
+
+  const normalizedStatus = String(status).trim().toLowerCase();
+  if (normalizedStatus && normalizedStatus !== 'all') {
+    if (!VALID_STOCK_STATUSES.includes(normalizedStatus)) {
+      return {
+        error: `Invalid stock status filter. Allowed: ${VALID_STOCK_STATUSES.join(', ')}.`,
+      };
+    }
+    if (normalizedStatus === 'out-of-stock') {
+      filter.quantity = 0;
+    } else if (normalizedStatus === 'low-stock') {
+      filter.$and = [
+        ...(filter.$and || []),
+        { quantity: { $gt: 0 } },
+        {
+          $expr: {
+            $lte: ['$quantity', { $ifNull: ['$lowStockThreshold', DEFAULT_LOW_STOCK_THRESHOLD] }],
+          },
+        },
+      ];
+    } else if (normalizedStatus === 'in-stock') {
+      filter.$and = [
+        ...(filter.$and || []),
+        {
+          $expr: {
+            $gt: ['$quantity', { $ifNull: ['$lowStockThreshold', DEFAULT_LOW_STOCK_THRESHOLD] }],
+          },
+        },
+      ];
+    }
+  }
+
+  return { filter, includeArchived: includeArch };
+};
+
+const buildSalesFilter = (query = {}, range) => {
+  const filter = { status: 'COMPLETED' };
+  if (range?.dateFilter) {
+    filter.saleDate = range.dateFilter;
+  }
+
+  const trimmedSearch = String(query.search || '').trim();
+  if (trimmedSearch) {
+    const rx = new RegExp(escapeRegex(trimmedSearch), 'i');
+    filter.$or = [{ invoiceNumber: rx }, { customerName: rx }, { customerPhone: rx }];
+  }
+
+  const normalizedMethod = String(query.paymentMethod || '').trim().toUpperCase();
+  if (normalizedMethod && normalizedMethod !== 'ALL') {
+    if (!PAYMENT_METHODS.includes(normalizedMethod)) {
+      return {
+        error: `Invalid payment method filter. Allowed: ${PAYMENT_METHODS.join(', ')}.`,
+      };
+    }
+    filter.paymentMethod = normalizedMethod;
+  }
+
+  return { filter };
+};
+
+const buildTransactionsFilter = (query = {}, range) => {
+  const filter = {};
+  if (range?.dateFilter) {
+    filter.createdAt = range.dateFilter;
+  }
+
+  const productId = String(query.productId || '').trim();
+  if (productId && productId.toLowerCase() !== 'all') {
+    if (!isValidObjectId(productId)) {
+      return { error: 'Invalid productId filter format.' };
+    }
+    filter.productId = new mongoose.Types.ObjectId(productId);
+  }
+
+  const type = String(query.type || '').trim().toUpperCase();
+  if (type && type !== 'ALL') {
+    if (!VALID_TRANSACTION_TYPES.includes(type)) {
+      return {
+        error: `Invalid transaction type filter. Allowed: ${VALID_TRANSACTION_TYPES.join(', ')}.`,
+      };
+    }
+    filter.transactionType = type;
+  }
+
+  const trimmedSearch = String(query.search || '').trim();
+  if (trimmedSearch) {
+    const rx = new RegExp(escapeRegex(trimmedSearch), 'i');
+    filter.$or = [{ invoiceNumber: rx }, { reason: rx }, { note: rx }];
+  }
+
+  return { filter };
+};
+
+const resolveProductSort = (sortParam) => {
+  switch (String(sortParam || 'name_asc')) {
+    case 'name_desc':
+      return { name: -1 };
+    case 'quantity_asc':
+      return { quantity: 1, name: 1 };
+    case 'quantity_desc':
+      return { quantity: -1, name: 1 };
+    case 'value_desc':
+      return { sellingPrice: -1, name: 1 };
+    case 'createdAt_desc':
+      return { createdAt: -1 };
+    case 'name_asc':
+    default:
+      return { name: 1 };
+  }
+};
+
+const computeStockStatus = (qty, threshold) => {
+  const q = Number(qty || 0);
+  const t = Number(threshold ?? DEFAULT_LOW_STOCK_THRESHOLD);
+  if (q <= 0) return 'out-of-stock';
+  if (q <= t) return 'low-stock';
+  return 'in-stock';
+};
+
+/**
+ * GET /api/reports/sales
+ * Custom date-range sales report with day/week/month time series & payment-method breakdown.
+ */
+const getSalesReport = async (req, res, next) => {
+  try {
+    const range = parseDateRange(req.query);
+    if (range.error) {
+      return res.status(400).json({
+        success: false,
+        error: range.errorType,
+        message: range.error,
+      });
+    }
+
+    const groupBy = String(req.query.groupBy || 'day').trim().toLowerCase();
+    if (!VALID_GROUPS.includes(groupBy)) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: `groupBy must be one of: ${VALID_GROUPS.join(', ')}.`,
+      });
+    }
+
+    const built = buildSalesFilter(req.query, range);
+    if (built.error) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: built.error,
+      });
+    }
+
+    if (!ensureDbConnected(res)) return;
+
+    const dateFormat =
+      groupBy === 'month' ? '%Y-%m' : groupBy === 'week' ? '%G-W%V' : '%Y-%m-%d';
+
+    const [summaryRows, seriesRows, paymentRows, currency] = await Promise.all([
+      Sale.aggregate([
+        { $match: built.filter },
+        {
+          $group: {
+            _id: null,
+            grossRevenue: { $sum: { $ifNull: ['$total', 0] } },
+            subtotal: { $sum: { $ifNull: ['$subtotal', 0] } },
+            totalDiscount: { $sum: { $ifNull: ['$discount', 0] } },
+            salesCount: { $sum: 1 },
+            unitsSold: {
+              $sum: {
+                $reduce: {
+                  input: { $ifNull: ['$items', []] },
+                  initialValue: 0,
+                  in: { $add: ['$$value', { $ifNull: ['$$this.quantity', 0] }] },
+                },
+              },
+            },
+          },
+        },
+      ]),
+      Sale.aggregate([
+        { $match: built.filter },
+        {
+          $group: {
+            _id: {
+              $dateToString: {
+                format: dateFormat,
+                date: '$saleDate',
+                timezone: range.mongoTimezone,
+              },
+            },
+            revenue: { $sum: { $ifNull: ['$total', 0] } },
+            discount: { $sum: { $ifNull: ['$discount', 0] } },
+            salesCount: { $sum: 1 },
+            unitsSold: {
+              $sum: {
+                $reduce: {
+                  input: { $ifNull: ['$items', []] },
+                  initialValue: 0,
+                  in: { $add: ['$$value', { $ifNull: ['$$this.quantity', 0] }] },
+                },
+              },
+            },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ]),
+      Sale.aggregate([
+        { $match: built.filter },
+        {
+          $group: {
+            _id: '$paymentMethod',
+            total: { $sum: { $ifNull: ['$total', 0] } },
+            salesCount: { $sum: 1 },
+          },
+        },
+      ]),
+      getStoreCurrency(),
+    ]);
+
+    const s = summaryRows[0] || {};
+    const grossRevenue = roundMoney(s.grossRevenue || 0);
+    const salesCount = s.salesCount || 0;
+    const unitsSold = s.unitsSold || 0;
+
+    const paymentMap = new Map(paymentRows.map((row) => [row._id, row]));
+    const paymentBreakdown = PAYMENT_METHODS.map((method) => {
+      const row = paymentMap.get(method) || {};
+      const total = roundMoney(row.total || 0);
+      const count = row.salesCount || 0;
+      const sharePct = grossRevenue > 0 ? Math.round((total / grossRevenue) * 1000) / 10 : 0;
+      return { paymentMethod: method, total, salesCount: count, sharePct };
+    });
+
+    const timeSeries = seriesRows.map((row) => ({
+      period: row._id,
+      revenue: roundMoney(row.revenue || 0),
+      discount: roundMoney(row.discount || 0),
+      salesCount: row.salesCount || 0,
+      unitsSold: row.unitsSold || 0,
+    }));
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        currency,
+        timezone: range.mongoTimezone,
+        groupBy,
+        range: {
+          startDate: range.startDate,
+          endDate: range.endDate,
+        },
+        summary: {
+          grossRevenue,
+          subtotal: roundMoney(s.subtotal || 0),
+          totalDiscount: roundMoney(s.totalDiscount || 0),
+          salesCount,
+          unitsSold,
+          averageOrderValue: salesCount > 0 ? roundMoney(grossRevenue / salesCount) : 0,
+        },
+        timeSeries,
+        paymentBreakdown,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * GET /api/reports/best-sellers
+ * Historical best-selling products aggregated directly from Sale.items snapshots.
+ */
+const getBestSellersReport = async (req, res, next) => {
+  try {
+    const range = parseDateRange(req.query);
+    if (range.error) {
+      return res.status(400).json({
+        success: false,
+        error: range.errorType,
+        message: range.error,
+      });
+    }
+
+    const sortBy = String(req.query.sortBy || 'quantity').trim().toLowerCase();
+    if (!VALID_BEST_SELLER_SORTS.includes(sortBy)) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: `sortBy must be one of: ${VALID_BEST_SELLER_SORTS.join(', ')}.`,
+      });
+    }
+
+    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit || '15', 10) || 15));
+    const built = buildSalesFilter(req.query, range);
+    if (built.error) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: built.error,
+      });
+    }
+
+    if (!ensureDbConnected(res)) return;
+
+    const sortStage =
+      sortBy === 'revenue'
+        ? { revenue: -1, unitsSold: -1, name: 1 }
+        : { unitsSold: -1, revenue: -1, name: 1 };
+
+    const [rows, totalRows, currency] = await Promise.all([
+      Sale.aggregate([
+        { $match: built.filter },
+        { $unwind: '$items' },
+        {
+          $group: {
+            _id: '$items.productId',
+            name: { $last: '$items.name' },
+            sku: { $last: '$items.sku' },
+            category: { $last: '$items.category' },
+            unitsSold: { $sum: { $ifNull: ['$items.quantity', 0] } },
+            revenue: { $sum: { $ifNull: ['$items.lineTotal', 0] } },
+            ordersCount: { $addToSet: '$_id' },
+          },
+        },
+        {
+          $project: {
+            _id: 1,
+            name: 1,
+            sku: 1,
+            category: 1,
+            unitsSold: 1,
+            revenue: 1,
+            ordersCount: { $size: '$ordersCount' },
+          },
+        },
+        { $sort: sortStage },
+        { $limit: limit },
+        {
+          // Attach current archived flag ONLY — preserve historical snapshot name/SKU/category/revenue
+          $lookup: {
+            from: 'products',
+            localField: '_id',
+            foreignField: '_id',
+            as: 'currentProduct',
+          },
+        },
+        {
+          $addFields: {
+            isArchived: {
+              $ifNull: [{ $arrayElemAt: ['$currentProduct.isArchived', 0] }, false],
+            },
+            productDeleted: {
+              $eq: [{ $size: '$currentProduct' }, 0],
+            },
+          },
+        },
+        { $project: { currentProduct: 0 } },
+      ]),
+      Sale.aggregate([
+        { $match: built.filter },
+        { $unwind: '$items' },
+        {
+          $group: {
+            _id: null,
+            totalLineRevenue: { $sum: { $ifNull: ['$items.lineTotal', 0] } },
+            totalUnitsSold: { $sum: { $ifNull: ['$items.quantity', 0] } },
+          },
+        },
+      ]),
+      getStoreCurrency(),
+    ]);
+
+    const totals = totalRows[0] || {};
+    const totalLineRevenue = roundMoney(totals.totalLineRevenue || 0);
+    const totalUnitsSold = totals.totalUnitsSold || 0;
+
+    const items = rows.map((row, idx) => {
+      const revenue = roundMoney(row.revenue || 0);
+      const unitsSold = row.unitsSold || 0;
+      return {
+        rank: idx + 1,
+        productId: String(row._id),
+        name: row.name || 'Unknown product',
+        sku: row.sku || null,
+        category: row.category || '',
+        unitsSold,
+        ordersCount: row.ordersCount || 0,
+        revenue,
+        revenueSharePct: totalLineRevenue > 0 ? Math.round((revenue / totalLineRevenue) * 1000) / 10 : 0,
+        isArchived: Boolean(row.isArchived),
+        productDeleted: Boolean(row.productDeleted),
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        currency,
+        sortBy,
+        range: {
+          startDate: range.startDate,
+          endDate: range.endDate,
+        },
+        totals: {
+          totalLineRevenue,
+          totalUnitsSold,
+        },
+        items,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * GET /api/reports/inventory
+ * Live inventory valuation & stock status report.
+ * Active inventory valuation is ALWAYS separated from archived inventory totals.
+ */
+const getInventoryReport = async (req, res, next) => {
+  try {
+    const built = buildProductFilter(req.query);
+    if (built.error) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: built.error,
+      });
+    }
+
+    if (!ensureDbConnected(res)) return;
+
+    const page = Math.max(1, parseInt(req.query.page || DEFAULT_PAGE, 10) || DEFAULT_PAGE);
+    const limit = Math.min(MAX_LIMIT, Math.max(1, parseInt(req.query.limit || DEFAULT_LIMIT, 10) || DEFAULT_LIMIT));
+    const skip = (page - 1) * limit;
+    const sort = resolveProductSort(req.query.sort);
+
+    const [activeSummary, archivedAgg, totalMatching, docs, currency] = await Promise.all([
+      computeActiveInventorySummary(),
+      Product.aggregate([
+        { $match: { isArchived: true } },
+        {
+          $group: {
+            _id: null,
+            archivedProductCount: { $sum: 1 },
+            archivedStockUnits: { $sum: { $ifNull: ['$quantity', 0] } },
+            archivedCostValue: {
+              $sum: {
+                $multiply: [
+                  { $ifNull: ['$quantity', 0] },
+                  { $ifNull: ['$costPrice', 0] },
+                ],
+              },
+            },
+          },
+        },
+      ]),
+      Product.countDocuments(built.filter),
+      Product.find(built.filter).sort(sort).skip(skip).limit(limit),
+      getStoreCurrency(),
+    ]);
+
+    const categoryDistribution = await computeCategoryDistribution(activeSummary.totalStockUnits);
+    const archRow = archivedAgg[0] || {};
+    const archivedSummary = {
+      archivedProductCount: archRow.archivedProductCount || 0,
+      archivedStockUnits: archRow.archivedStockUnits || 0,
+      archivedCostValue: roundMoney(archRow.archivedCostValue || 0),
+    };
+
+    const items = docs.map((doc) => {
+      const qty = Number(doc.quantity || 0);
+      const costPrice = roundMoney(doc.costPrice || 0);
+      const sellingPrice = roundMoney(doc.sellingPrice || 0);
+      const threshold = Number(doc.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD);
+      return {
+        id: String(doc._id),
+        name: doc.name,
+        sku: doc.sku || null,
+        category: doc.category,
+        quantity: qty,
+        lowStockThreshold: threshold,
+        costPrice,
+        sellingPrice,
+        inventoryCostValue: roundMoney(qty * costPrice),
+        estimatedSellingValue: roundMoney(qty * sellingPrice),
+        potentialGrossMargin: roundMoney(qty * (sellingPrice - costPrice)),
+        stockStatus: computeStockStatus(qty, threshold),
+        isArchived: Boolean(doc.isArchived),
+      };
+    });
+
+    const totalPages = Math.max(1, Math.ceil(totalMatching / limit));
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        currency,
+        activeSummary,
+        archivedSummary,
+        categoryDistribution,
+        items,
+      },
+      pagination: {
+        total: totalMatching,
+        page,
+        limit,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPrevPage: page > 1,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * GET /api/reports/stock-movements
+ * Date-ranged movement summary grouped by transactionType + paginated movement rows.
+ */
+const getStockMovementsReport = async (req, res, next) => {
+  try {
+    const range = parseDateRange(req.query);
+    if (range.error) {
+      return res.status(400).json({
+        success: false,
+        error: range.errorType,
+        message: range.error,
+      });
+    }
+
+    const built = buildTransactionsFilter(req.query, range);
+    if (built.error) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: built.error,
+      });
+    }
+
+    if (!ensureDbConnected(res)) return;
+
+    const page = Math.max(1, parseInt(req.query.page || DEFAULT_PAGE, 10) || DEFAULT_PAGE);
+    const limit = Math.min(MAX_LIMIT, Math.max(1, parseInt(req.query.limit || DEFAULT_LIMIT, 10) || DEFAULT_LIMIT));
+    const skip = (page - 1) * limit;
+
+    // Breakdown uses date + productId + search scope (independent of single-type filter)
+    const breakdownMatch = { ...built.filter };
+    delete breakdownMatch.transactionType;
+
+    const [breakdownRows, totalMatching, docs, currency] = await Promise.all([
+      StockTransaction.aggregate([
+        { $match: breakdownMatch },
+        {
+          $group: {
+            _id: '$transactionType',
+            count: { $sum: 1 },
+            unitsAdded: {
+              $sum: {
+                $cond: [{ $gt: ['$changeAmount', 0] }, '$changeAmount', 0],
+              },
+            },
+            unitsRemoved: {
+              $sum: {
+                $cond: [{ $lt: ['$changeAmount', 0] }, { $abs: '$changeAmount' }, 0],
+              },
+            },
+          },
+        },
+      ]),
+      StockTransaction.countDocuments(built.filter),
+      StockTransaction.find(built.filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate('productId', 'name sku category isArchived')
+        .populate('performedBy', 'username email'),
+      getStoreCurrency(),
+    ]);
+
+    const rowMap = new Map(breakdownRows.map((row) => [row._id, row]));
+    const byType = VALID_TRANSACTION_TYPES.map((type) => {
+      const r = rowMap.get(type) || {};
+      return {
+        transactionType: type,
+        count: r.count || 0,
+        unitsAdded: r.unitsAdded || 0,
+        unitsRemoved: r.unitsRemoved || 0,
+      };
+    });
+
+    const totals = byType.reduce(
+      (acc, r) => ({
+        transactionCount: acc.transactionCount + r.count,
+        totalUnitsAdded: acc.totalUnitsAdded + r.unitsAdded,
+        totalUnitsRemoved: acc.totalUnitsRemoved + r.unitsRemoved,
+      }),
+      { transactionCount: 0, totalUnitsAdded: 0, totalUnitsRemoved: 0 }
+    );
+
+    const items = docs.map((tx) => ({
+      id: String(tx._id),
+      createdAt: tx.createdAt,
+      transactionType: tx.transactionType,
+      productName: tx.productId?.name || 'Unknown product',
+      productSku: tx.productId?.sku || null,
+      productIsArchived: Boolean(tx.productId?.isArchived),
+      previousQuantity: tx.previousQuantity,
+      changeAmount: tx.changeAmount,
+      newQuantity: tx.newQuantity,
+      reason: tx.reason || '',
+      note: tx.note || '',
+      invoiceNumber: tx.invoiceNumber || null,
+      performedBy: tx.performedBy?.username || tx.performedBy?.email || '',
+    }));
+
+    const totalPages = Math.max(1, Math.ceil(totalMatching / limit));
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        currency,
+        range: {
+          startDate: range.startDate,
+          endDate: range.endDate,
+        },
+        totals,
+        byType,
+        items,
+      },
+      pagination: {
+        total: totalMatching,
+        page,
+        limit,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPrevPage: page > 1,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * GET /api/reports/export/:dataset
+ * Authenticated CSV export respecting the exact same filters & date ranges as report screens.
+ * Enforces explicit MAX_EXPORT_ROWS cap — never silently truncates records.
+ */
+const exportCsvReport = async (req, res, next) => {
+  try {
+    const dataset = String(req.params.dataset || '').trim().toLowerCase();
+    if (!VALID_EXPORT_DATASETS.includes(dataset)) {
+      return res.status(400).json({
+        success: false,
+        error: 'InvalidExportDataset',
+        message: `Dataset must be one of: ${VALID_EXPORT_DATASETS.join(', ')}.`,
+      });
+    }
+
+    const range = parseDateRange(req.query);
+    if (range.error) {
+      return res.status(400).json({
+        success: false,
+        error: range.errorType,
+        message: range.error,
+      });
+    }
+
+    if (!ensureDbConnected(res)) return;
+
+    const currency = await getStoreCurrency();
+    let columns = [];
+    let rows = [];
+
+    const checkRowLimit = (count) => {
+      if (count > MAX_EXPORT_ROWS) {
+        res.status(413).json({
+          success: false,
+          error: 'ExportLimitExceeded',
+          message: `Export contains ${count} rows, which exceeds the maximum limit of ${MAX_EXPORT_ROWS}. Please narrow your date range or filters.`,
+          rowCount: count,
+          maxRows: MAX_EXPORT_ROWS,
+        });
+        return false;
+      }
+      return true;
+    };
+
+    if (dataset === 'sales') {
+      const built = buildSalesFilter(req.query, range);
+      if (built.error) {
+        return res.status(400).json({ success: false, error: 'ValidationError', message: built.error });
+      }
+      const total = await Sale.countDocuments(built.filter);
+      if (!checkRowLimit(total)) return;
+
+      const docs = await Sale.find(built.filter)
+        .sort({ saleDate: -1, createdAt: -1 })
+        .populate('createdBy', 'username email');
+
+      columns = [
+        { header: 'Invoice Number', key: 'invoiceNumber' },
+        { header: 'Sale Date (ISO)', key: 'saleDate' },
+        { header: 'Customer Name', key: 'customerName' },
+        { header: 'Customer Phone', key: 'customerPhone' },
+        { header: 'Total Units', key: 'totalUnits' },
+        { header: 'Line Items', key: 'lineItems' },
+        { header: 'Currency', key: 'currency' },
+        { header: 'Subtotal', key: 'subtotal' },
+        { header: 'Discount', key: 'discount' },
+        { header: 'Grand Total', key: 'total' },
+        { header: 'Payment Method', key: 'paymentMethod' },
+        { header: 'Status', key: 'status' },
+        { header: 'Recorded By', key: 'recordedBy' },
+        { header: 'Note', key: 'note' },
+      ];
+      rows = docs.map((s) => ({
+        invoiceNumber: s.invoiceNumber,
+        saleDate: s.saleDate || s.createdAt,
+        customerName: s.customerName || 'Walk-in Customer',
+        customerPhone: s.customerPhone || '',
+        totalUnits: (s.items || []).reduce((acc, i) => acc + Number(i.quantity || 0), 0),
+        lineItems: (s.items || []).length,
+        currency,
+        subtotal: roundMoney(s.subtotal),
+        discount: roundMoney(s.discount || 0),
+        total: roundMoney(s.total),
+        paymentMethod: s.paymentMethod,
+        status: s.paymentStatus || 'PAID',
+        recordedBy: s.createdBy?.username || s.createdBy?.email || '',
+        note: s.note || '',
+      }));
+    } else if (dataset === 'products' || dataset === 'inventory') {
+      const built = buildProductFilter(req.query);
+      if (built.error) {
+        return res.status(400).json({ success: false, error: 'ValidationError', message: built.error });
+      }
+      const total = await Product.countDocuments(built.filter);
+      if (!checkRowLimit(total)) return;
+
+      const docs = await Product.find(built.filter).sort(resolveProductSort(req.query.sort));
+
+      if (dataset === 'products') {
+        columns = [
+          { header: 'Product Name', key: 'name' },
+          { header: 'SKU', key: 'sku' },
+          { header: 'Category', key: 'category' },
+          { header: 'Currency', key: 'currency' },
+          { header: 'Cost Price', key: 'costPrice' },
+          { header: 'Selling Price', key: 'sellingPrice' },
+          { header: 'Quantity', key: 'quantity' },
+          { header: 'Low Stock Threshold', key: 'lowStockThreshold' },
+          { header: 'Stock Status', key: 'stockStatus' },
+          { header: 'Archived', key: 'isArchived' },
+          { header: 'Description', key: 'description' },
+        ];
+        rows = docs.map((p) => ({
+          name: p.name,
+          sku: p.sku || '',
+          category: p.category,
+          currency,
+          costPrice: roundMoney(p.costPrice),
+          sellingPrice: roundMoney(p.sellingPrice),
+          quantity: Number(p.quantity || 0),
+          lowStockThreshold: Number(p.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD),
+          stockStatus: computeStockStatus(p.quantity, p.lowStockThreshold),
+          isArchived: p.isArchived ? 'Yes' : 'No',
+          description: p.description || '',
+        }));
+      } else {
+        columns = [
+          { header: 'Product Name', key: 'name' },
+          { header: 'SKU', key: 'sku' },
+          { header: 'Category', key: 'category' },
+          { header: 'Status', key: 'stockStatus' },
+          { header: 'Archived', key: 'isArchived' },
+          { header: 'Quantity', key: 'quantity' },
+          { header: 'Low Stock Threshold', key: 'lowStockThreshold' },
+          { header: 'Currency', key: 'currency' },
+          { header: 'Unit Cost', key: 'costPrice' },
+          { header: 'Unit Selling Price', key: 'sellingPrice' },
+          { header: 'Inventory Cost Value', key: 'inventoryCostValue' },
+          { header: 'Estimated Selling Value', key: 'estimatedSellingValue' },
+          { header: 'Potential Gross Margin', key: 'potentialGrossMargin' },
+        ];
+        rows = docs.map((p) => {
+          const qty = Number(p.quantity || 0);
+          const cost = roundMoney(p.costPrice);
+          const sell = roundMoney(p.sellingPrice);
+          return {
+            name: p.name,
+            sku: p.sku || '',
+            category: p.category,
+            stockStatus: computeStockStatus(qty, p.lowStockThreshold),
+            isArchived: p.isArchived ? 'Yes' : 'No',
+            quantity: qty,
+            lowStockThreshold: Number(p.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD),
+            currency,
+            costPrice: cost,
+            sellingPrice: sell,
+            inventoryCostValue: roundMoney(qty * cost),
+            estimatedSellingValue: roundMoney(qty * sell),
+            potentialGrossMargin: roundMoney(qty * (sell - cost)),
+          };
+        });
+      }
+    } else if (dataset === 'transactions') {
+      const built = buildTransactionsFilter(req.query, range);
+      if (built.error) {
+        return res.status(400).json({ success: false, error: 'ValidationError', message: built.error });
+      }
+      const total = await StockTransaction.countDocuments(built.filter);
+      if (!checkRowLimit(total)) return;
+
+      const docs = await StockTransaction.find(built.filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .populate('productId', 'name sku category isArchived')
+        .populate('performedBy', 'username email');
+
+      columns = [
+        { header: 'Date (ISO)', key: 'createdAt' },
+        { header: 'Product Name', key: 'productName' },
+        { header: 'SKU', key: 'productSku' },
+        { header: 'Product Archived', key: 'productIsArchived' },
+        { header: 'Transaction Type', key: 'transactionType' },
+        { header: 'Previous Quantity', key: 'previousQuantity' },
+        { header: 'Change Amount', key: 'changeAmount' },
+        { header: 'New Quantity', key: 'newQuantity' },
+        { header: 'Invoice Number', key: 'invoiceNumber' },
+        { header: 'Reason', key: 'reason' },
+        { header: 'Note', key: 'note' },
+        { header: 'Performed By', key: 'performedBy' },
+      ];
+      rows = docs.map((tx) => ({
+        createdAt: tx.createdAt,
+        productName: tx.productId?.name || 'Unknown product',
+        productSku: tx.productId?.sku || '',
+        productIsArchived: tx.productId?.isArchived ? 'Yes' : 'No',
+        transactionType: tx.transactionType,
+        previousQuantity: Number(tx.previousQuantity || 0),
+        changeAmount: Number(tx.changeAmount || 0),
+        newQuantity: Number(tx.newQuantity || 0),
+        invoiceNumber: tx.invoiceNumber || '',
+        reason: tx.reason || '',
+        note: tx.note || '',
+        performedBy: tx.performedBy?.username || tx.performedBy?.email || '',
+      }));
+    }
+
+    const csv = buildCsv(columns, rows);
+    const filename = `stockroom-${dataset}-${formatDateSlug()}.csv`;
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).send(csv);
+  } catch (error) {
+    return next(error);
+  }
+};
+
+module.exports = {
+  getSalesReport,
+  getBestSellersReport,
+  getInventoryReport,
+  getStockMovementsReport,
+  exportCsvReport,
+  parseDateRange,
+  formatOffsetForMongo,
+  MAX_EXPORT_ROWS,
+};
