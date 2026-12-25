@@ -16,6 +16,7 @@ import {
   ShoppingCart,
   Receipt,
   ClipboardList,
+  Users,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -175,6 +176,7 @@ export const DashboardPage = () => {
   const salesSummary = overview?.salesSummary;
   const recentSales = overview?.recentSales || [];
   const purchaseSummary = overview?.purchaseSummary;
+  const customerSummary = overview?.customerSummary;
   const stockDistribution = overview?.stockDistribution || [];
   const categoryDistribution = overview?.categoryDistribution || [];
   const recentProducts = overview?.recentProducts || [];
@@ -395,9 +397,9 @@ export const DashboardPage = () => {
           </Card>
           </div>
 
-          {/* Today's Sales Revenue & Month Purchase Spend (strictly separated metrics) */}
-          {(salesSummary || purchaseSummary) && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* Today's Sales Revenue, Month Purchase Spend, Customers & Recent Sales (strictly separated metrics) */}
+          {(salesSummary || purchaseSummary || customerSummary) && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {salesSummary && (
                 <Card hoverable className="p-4 flex flex-col justify-between">
                   <div className="flex items-center justify-between">
@@ -414,9 +416,9 @@ export const DashboardPage = () => {
                       {salesSummary.todaySalesCount} {salesSummary.todaySalesCount === 1 ? 'sale' : 'sales'}
                     </Badge>
                   </div>
-                  <div className="mt-3 pt-2.5 border-t border-border-default flex items-center justify-between text-label-sm text-muted">
+                  <div className="mt-3 pt-2.5 border-t border-border-default flex items-center justify-between gap-3 text-label-sm text-muted">
                     <span>Gross sales revenue — not profit</span>
-                    <Link to="/pos" className="text-primary-container hover:underline font-medium inline-flex items-center gap-1">
+                    <Link to="/pos" className="text-primary-container hover:underline font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0">
                       <ShoppingCart className="w-3 h-3" />
                       Open POS
                     </Link>
@@ -440,12 +442,40 @@ export const DashboardPage = () => {
                       {purchaseSummary.monthReceivedCount} received
                     </Badge>
                   </div>
-                  <div className="mt-3 pt-2.5 border-t border-border-default flex items-center justify-between text-label-sm text-muted">
+                  <div className="mt-3 pt-2.5 border-t border-border-default flex items-center justify-between gap-3 text-label-sm text-muted">
                     <span>
                       {purchaseSummary.pendingDraftCount} pending {purchaseSummary.pendingDraftCount === 1 ? 'draft' : 'drafts'} — not profit/loss
                     </span>
-                    <Link to="/purchases" className="text-primary-container hover:underline font-medium">
+                    <Link to="/purchases" className="text-primary-container hover:underline font-medium whitespace-nowrap shrink-0">
                       Purchases
+                    </Link>
+                  </div>
+                </Card>
+              )}
+
+              {customerSummary && (
+                <Card hoverable className="p-4 flex flex-col justify-between">
+                  <div className="flex items-center justify-between">
+                    <span className="text-label-sm uppercase tracking-wider text-muted font-medium">
+                      Customers
+                    </span>
+                    <Users className="w-4 h-4 text-primary-container" />
+                  </div>
+                  <div className="mt-3 flex items-baseline gap-2 flex-wrap">
+                    <span className="text-headline-xl font-semibold text-on-surface tabular-nums">
+                      {formatNumber(customerSummary.totalActiveCustomers)}
+                    </span>
+                    <Badge variant="in-stock" size="sm" className="tabular-nums">
+                      +{formatNumber(customerSummary.newCustomersThisMonth)} this month
+                    </Badge>
+                  </div>
+                  <div className="mt-3 pt-2.5 border-t border-border-default flex items-center justify-between gap-3 text-label-sm text-muted">
+                    <span className="tabular-nums">
+                      {formatNumber(customerSummary.repeatCustomerCount)} repeat{' '}
+                      {customerSummary.repeatCustomerCount === 1 ? 'buyer' : 'buyers'} (2+ orders)
+                    </span>
+                    <Link to="/customers" className="text-primary-container hover:underline font-medium whitespace-nowrap shrink-0">
+                      View directory
                     </Link>
                   </div>
                 </Card>

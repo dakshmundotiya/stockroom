@@ -13,6 +13,7 @@ const saleRoutes = require('./routes/saleRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const supplierRoutes = require('./routes/supplierRoutes');
 const purchaseRoutes = require('./routes/purchaseRoutes');
+const customerRoutes = require('./routes/customerRoutes');
 
 const app = express();
 
@@ -118,6 +119,9 @@ app.use('/api/reports', reportRoutes);
 // Suppliers & Purchase Management Routes
 app.use('/api/suppliers', supplierRoutes);
 app.use('/api/purchases', purchaseRoutes);
+
+// Customer Management Routes
+app.use('/api/customers', customerRoutes);
 
 // Centralized 404 & Error Handling
 app.use(notFound);

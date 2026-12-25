@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { Product, Sale, StockTransaction, Settings } = require('../models');
+const { Product, Sale, Customer, StockTransaction, Settings } = require('../models');
 const { computeActiveInventorySummary } = require('./stockController');
 const { computeCategoryDistribution } = require('./dashboardController');
 const { buildCsv, formatDateSlug } = require('../utils/csv');
@@ -17,7 +17,7 @@ const VALID_TRANSACTION_TYPES = [
   'SALE',
   'PURCHASE',
 ];
-const VALID_EXPORT_DATASETS = ['sales', 'products', 'inventory', 'transactions'];
+const VALID_EXPORT_DATASETS = ['sales', 'products', 'inventory', 'transactions', 'customers'];
 const DEFAULT_LOW_STOCK_THRESHOLD = 5;
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -919,6 +919,42 @@ const exportCsvReport = async (req, res, next) => {
         note: tx.note || '',
         performedBy: tx.performedBy?.username || tx.performedBy?.email || '',
       }));
+    } else if (dataset === 'customers') {
+      const search = String(req.query.search || '').trim();
+      const sort = req.query.sort === 'orders_desc' ? 'orders_desc' : 'spend_desc';
+      const { rows: customerRows } = await buildCustomerReportRows({
+        range,
+        search,
+        sort,
+      });
+      if (!checkRowLimit(customerRows.length)) return;
+
+      columns = [
+        { header: 'Customer Name', key: 'name' },
+        { header: 'Phone', key: 'phone' },
+        { header: 'Email', key: 'email' },
+        { header: 'Archived', key: 'isArchived' },
+        { header: 'Orders', key: 'orderCount' },
+        { header: 'Units Purchased', key: 'unitsPurchased' },
+        { header: 'Currency', key: 'currency' },
+        { header: 'Total Spending', key: 'totalSpending' },
+        { header: 'Average Order Value', key: 'averageOrderValue' },
+        { header: 'Last Purchase Date (ISO)', key: 'lastPurchaseDate' },
+        { header: 'Snapshot Name (Latest Sale)', key: 'snapshotName' },
+      ];
+      rows = customerRows.map((c) => ({
+        name: c.name,
+        phone: c.phone || '',
+        email: c.email || '',
+        isArchived: c.isArchived ? 'Yes' : 'No',
+        orderCount: Number(c.orderCount || 0),
+        unitsPurchased: Number(c.unitsPurchased || 0),
+        currency,
+        totalSpending: roundMoney(c.totalSpending),
+        averageOrderValue: roundMoney(c.averageOrderValue),
+        lastPurchaseDate: c.lastPurchaseDate || '',
+        snapshotName: c.snapshotName || '',
+      }));
     }
 
     const csv = buildCsv(columns, rows);
@@ -934,11 +970,203 @@ const exportCsvReport = async (req, res, next) => {
   }
 };
 
+const buildCustomerReportRows = async ({ range, search = '', sort = 'spend_desc' }) => {
+  const match = {
+    status: 'COMPLETED',
+    customerId: { $type: 'objectId' },
+  };
+  if (range?.dateFilter) {
+    match.saleDate = range.dateFilter;
+  }
+
+  const aggRows = await Sale.aggregate([
+    { $match: match },
+    { $sort: { saleDate: -1, createdAt: -1 } },
+    {
+      $group: {
+        _id: '$customerId',
+        orderCount: { $sum: 1 },
+        unitsPurchased: {
+          $sum: {
+            $reduce: {
+              input: { $ifNull: ['$items', []] },
+              initialValue: 0,
+              in: { $add: ['$$value', { $ifNull: ['$$this.quantity', 0] }] },
+            },
+          },
+        },
+        totalSpending: { $sum: { $ifNull: ['$total', 0] } },
+        lastPurchaseDate: { $max: '$saleDate' },
+        snapshotName: { $first: { $ifNull: ['$customerSnapshot.name', '$customerName'] } },
+        snapshotPhone: { $first: { $ifNull: ['$customerSnapshot.phone', '$customerPhone'] } },
+      },
+    },
+    {
+      $lookup: {
+        from: Customer.collection.name,
+        localField: '_id',
+        foreignField: '_id',
+        as: 'customerDoc',
+      },
+    },
+    {
+      $addFields: {
+        _customer: { $arrayElemAt: ['$customerDoc', 0] },
+      },
+    },
+    {
+      $project: {
+        _id: 1,
+        orderCount: 1,
+        unitsPurchased: 1,
+        totalSpending: 1,
+        lastPurchaseDate: 1,
+        snapshotName: 1,
+        snapshotPhone: 1,
+        name: { $ifNull: ['$_customer.name', '$snapshotName'] },
+        phone: { $ifNull: ['$_customer.phone', '$snapshotPhone'] },
+        email: { $ifNull: ['$_customer.email', ''] },
+        isArchived: { $ifNull: ['$_customer.isArchived', false] },
+      },
+    },
+  ]);
+
+  let normalized = (aggRows || []).map((row) => {
+    const orderCount = Number(row.orderCount || 0);
+    const totalSpending = roundMoney(row.totalSpending || 0);
+    return {
+      customerId: String(row._id),
+      name: row.name || row.snapshotName || 'Unknown Customer',
+      phone: row.phone || row.snapshotPhone || '',
+      email: row.email || '',
+      isArchived: Boolean(row.isArchived),
+      snapshotName: row.snapshotName || '',
+      orderCount,
+      unitsPurchased: Number(row.unitsPurchased || 0),
+      totalSpending,
+      averageOrderValue: orderCount > 0 ? roundMoney(totalSpending / orderCount) : 0,
+      lastPurchaseDate: row.lastPurchaseDate || null,
+    };
+  });
+
+  if (search) {
+    const rx = new RegExp(escapeRegex(search), 'i');
+    normalized = normalized.filter(
+      (r) => rx.test(r.name) || rx.test(r.phone) || rx.test(r.email) || rx.test(r.snapshotName)
+    );
+  }
+
+  normalized.sort((a, b) => {
+    if (sort === 'orders_desc') {
+      if (b.orderCount !== a.orderCount) return b.orderCount - a.orderCount;
+      return b.totalSpending - a.totalSpending;
+    }
+    if (b.totalSpending !== a.totalSpending) return b.totalSpending - a.totalSpending;
+    return b.orderCount - a.orderCount;
+  });
+
+  return { rows: normalized };
+};
+
+/**
+ * GET /api/reports/customers
+ * Date-range customer analytics (gross completed sales revenue only — separate from inventory/purchases).
+ */
+const getCustomersReport = async (req, res, next) => {
+  try {
+    const range = parseDateRange(req.query);
+    if (range.error) {
+      return res.status(400).json({
+        success: false,
+        error: range.errorType,
+        message: range.error,
+      });
+    }
+
+    const sort = req.query.sort === 'orders_desc' ? 'orders_desc' : 'spend_desc';
+    const search = String(req.query.search || '').trim();
+    const page = Math.max(1, parseInt(req.query.page, 10) || DEFAULT_PAGE);
+    const limit = Math.min(MAX_LIMIT, Math.max(1, parseInt(req.query.limit, 10) || DEFAULT_LIMIT));
+
+    if (!ensureDbConnected(res)) return;
+
+    const saleMatch = { status: 'COMPLETED' };
+    if (range.dateFilter) {
+      saleMatch.saleDate = range.dateFilter;
+    }
+
+    const newCustomerFilter = range.dateFilter ? { createdAt: range.dateFilter } : {};
+
+    const [splitAgg, newCustomersCount, { rows: allCustomerRows }, currency] = await Promise.all([
+      Sale.aggregate([
+        { $match: saleMatch },
+        {
+          $group: {
+            _id: {
+              $cond: [
+                { $eq: [{ $type: '$customerId' }, 'objectId'] },
+                'registered',
+                'walk_in',
+              ],
+            },
+            salesCount: { $sum: 1 },
+            salesTotal: { $sum: { $ifNull: ['$total', 0] } },
+          },
+        },
+      ]),
+      Customer.countDocuments(newCustomerFilter),
+      buildCustomerReportRows({ range, search, sort }),
+      getStoreCurrency(),
+    ]);
+
+    const regRow = (splitAgg || []).find((r) => r._id === 'registered') || {};
+    const walkInRow = (splitAgg || []).find((r) => r._id === 'walk_in') || {};
+
+    const repeatCustomersCount = allCustomerRows.filter((r) => r.orderCount >= 2).length;
+    const total = allCustomerRows.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const startIdx = (page - 1) * limit;
+    const paginatedRows = allCustomerRows.slice(startIdx, startIdx + limit);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        currency,
+        range: {
+          startDate: range.startDate || null,
+          endDate: range.endDate || null,
+        },
+        summary: {
+          registeredCustomersInRange: total,
+          newCustomersCount: newCustomersCount || 0,
+          repeatCustomersCount,
+          registeredSalesCount: regRow.salesCount || 0,
+          registeredSalesTotal: roundMoney(regRow.salesTotal || 0),
+          walkInSalesCount: walkInRow.salesCount || 0,
+          walkInSalesTotal: roundMoney(walkInRow.salesTotal || 0),
+        },
+        topCustomers: paginatedRows,
+        pagination: {
+          total,
+          page,
+          limit,
+          totalPages,
+          hasNextPage: page < totalPages,
+          hasPrevPage: page > 1,
+        },
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 module.exports = {
   getSalesReport,
   getBestSellersReport,
   getInventoryReport,
   getStockMovementsReport,
+  getCustomersReport,
   exportCsvReport,
   parseDateRange,
   formatOffsetForMongo,

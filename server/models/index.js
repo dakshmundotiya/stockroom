@@ -7,6 +7,7 @@ const Counter = require('./Counter');
 const Sale = require('./Sale');
 const Supplier = require('./Supplier');
 const Purchase = require('./Purchase');
+const Customer = require('./Customer');
 
 module.exports = {
   User,
@@ -18,4 +19,5 @@ module.exports = {
   Sale,
   Supplier,
   Purchase,
+  Customer,
 };

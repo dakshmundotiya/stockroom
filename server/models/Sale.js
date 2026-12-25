@@ -129,6 +129,37 @@ const saleSchema = new mongoose.Schema(
       default: 'COMPLETED',
       immutable: true,
     },
+    customerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Customer',
+      default: null,
+    },
+    customerSnapshot: {
+      name: {
+        type: String,
+        trim: true,
+        default: '',
+        maxlength: [100, 'Customer name snapshot cannot exceed 100 characters'],
+      },
+      phone: {
+        type: String,
+        trim: true,
+        default: '',
+        maxlength: [30, 'Customer phone snapshot cannot exceed 30 characters'],
+      },
+      email: {
+        type: String,
+        trim: true,
+        default: '',
+        maxlength: [120, 'Customer email snapshot cannot exceed 120 characters'],
+      },
+      address: {
+        type: String,
+        trim: true,
+        default: '',
+        maxlength: [300, 'Customer address snapshot cannot exceed 300 characters'],
+      },
+    },
     customerName: {
       type: String,
       trim: true,
@@ -173,6 +204,10 @@ saleSchema.index(
 saleSchema.index({ saleDate: -1, createdAt: -1 });
 saleSchema.index({ paymentMethod: 1, saleDate: -1 });
 saleSchema.index({ 'items.productId': 1 });
+saleSchema.index(
+  { customerId: 1, saleDate: -1 },
+  { partialFilterExpression: { customerId: { $type: 'objectId' } } }
+);
 
 const Sale = mongoose.model('Sale', saleSchema);
 Sale.PAYMENT_METHODS = PAYMENT_METHODS;

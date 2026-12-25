@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Search,
   X,
+  Users,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -39,8 +40,14 @@ import { PAYMENT_METHOD_LABELS } from '../services/saleService';
 const TABS = [
   { id: 'sales', label: 'Sales', icon: TrendingUp },
   { id: 'best-sellers', label: 'Best Sellers', icon: Award },
+  { id: 'customers', label: 'Customers', icon: Users },
   { id: 'inventory', label: 'Inventory', icon: Package },
   { id: 'movements', label: 'Stock Movements', icon: ArrowLeftRight },
+];
+
+const CUSTOMER_SORT_OPTIONS = [
+  { value: 'spend_desc', label: 'Highest Spending' },
+  { value: 'orders_desc', label: 'Most Orders' },
 ];
 
 const GROUP_OPTIONS = [
@@ -185,6 +192,15 @@ export const ReportsPage = () => {
   const [movPagination, setMovPagination] = useState({ total: 0, page: 1, limit: 20, totalPages: 1, hasNextPage: false, hasPrevPage: false });
   const movDebounceRef = useRef(null);
 
+  // Tab 5: Customers
+  const [custSort, setCustSort] = useState('spend_desc');
+  const [custSearchInput, setCustSearchInput] = useState('');
+  const [custSearch, setCustSearch] = useState('');
+  const [custPage, setCustPage] = useState(1);
+  const [custReport, setCustReport] = useState(null);
+  const [custPagination, setCustPagination] = useState({ total: 0, page: 1, limit: 20, totalPages: 1, hasNextPage: false, hasPrevPage: false });
+  const custDebounceRef = useRef(null);
+
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
 
@@ -203,6 +219,7 @@ export const ReportsPage = () => {
   useEffect(() => () => {
     if (invDebounceRef.current) clearTimeout(invDebounceRef.current);
     if (movDebounceRef.current) clearTimeout(movDebounceRef.current);
+    if (custDebounceRef.current) clearTimeout(custDebounceRef.current);
   }, []);
 
   const applyPreset = (preset) => {
@@ -230,6 +247,7 @@ export const ReportsPage = () => {
       setEndDate('');
     }
     setMovPage(1);
+    setCustPage(1);
   };
 
   const loadActiveTab = useCallback(async () => {
@@ -277,6 +295,17 @@ export const ReportsPage = () => {
         });
         setMovReport(res?.data || null);
         if (res?.pagination) setMovPagination(res.pagination);
+      } else if (activeTab === 'customers') {
+        const res = await reportService.getCustomersReport({
+          startDate,
+          endDate,
+          sort: custSort,
+          search: custSearch,
+          page: custPage,
+          limit: 20,
+        });
+        setCustReport(res?.data || null);
+        if (res?.data?.pagination) setCustPagination(res.data.pagination);
       }
     } catch (err) {
       const msg = err.response?.data?.message || err.message || 'Failed to load report data.';
@@ -301,6 +330,9 @@ export const ReportsPage = () => {
     movType,
     movSearch,
     movPage,
+    custSort,
+    custSearch,
+    custPage,
     addToast,
   ]);
 
@@ -310,7 +342,7 @@ export const ReportsPage = () => {
 
   const handleExport = async (dataset) => {
     if (exportingDataset) return;
-    if ((dataset === 'sales' || dataset === 'transactions') && dateRangeInvalid) {
+    if ((dataset === 'sales' || dataset === 'transactions' || dataset === 'customers') && dateRangeInvalid) {
       addToast({ type: 'error', title: 'Invalid Date Range', message: 'Start date cannot be later than end date.' });
       return;
     }
@@ -334,6 +366,13 @@ export const ReportsPage = () => {
           endDate,
           type: movType,
           search: movSearch,
+        };
+      } else if (dataset === 'customers') {
+        params = {
+          startDate,
+          endDate,
+          sort: custSort,
+          search: custSearch,
         };
       }
 
@@ -1056,6 +1095,193 @@ export const ReportsPage = () => {
                         Prev
                       </Button>
                       <Button size="sm" variant="outline" iconRight={ChevronRight} disabled={!movPagination.hasNextPage || isLoading} onClick={() => setMovPage((p) => p + 1)}>
+                        Next
+                      </Button>
+                    </div>
+                  </Card>
+                </>
+              )}
+            </>
+          ) : null}
+        </div>
+      )}
+
+      {/* TAB 5: CUSTOMERS */}
+      {activeTab === 'customers' && (
+        <div className="space-y-4">
+          <Card className="p-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 max-w-2xl">
+                <div className="flex-1 relative min-w-0">
+                  <Input
+                    placeholder="Search customer name, phone, or email…"
+                    iconLeft={Search}
+                    value={custSearchInput}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCustSearchInput(val);
+                      if (custDebounceRef.current) clearTimeout(custDebounceRef.current);
+                      custDebounceRef.current = setTimeout(() => {
+                        setCustSearch(val.trim());
+                        setCustPage(1);
+                      }, 300);
+                    }}
+                    aria-label="Search customers report"
+                  />
+                  {custSearchInput && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustSearchInput('');
+                        setCustSearch('');
+                        setCustPage(1);
+                      }}
+                      className="absolute right-2.5 top-2.5 text-muted hover:text-on-surface"
+                      aria-label="Clear customer report search"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+                <div className="w-full sm:w-48 shrink-0">
+                  <Select
+                    value={custSort}
+                    onChange={(e) => {
+                      setCustSort(e.target.value);
+                      setCustPage(1);
+                    }}
+                    options={CUSTOMER_SORT_OPTIONS}
+                    aria-label="Sort top customers"
+                  />
+                </div>
+              </div>
+
+              <Button
+                variant="outline"
+                size="sm"
+                iconLeft={Download}
+                isLoading={exportingDataset === 'customers'}
+                disabled={Boolean(exportingDataset) || dateRangeInvalid}
+                onClick={() => handleExport('customers')}
+              >
+                Export Customers CSV
+              </Button>
+            </div>
+          </Card>
+
+          {isLoading ? (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              {Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} />)}
+            </div>
+          ) : custReport ? (
+            <>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <Card className="p-4">
+                  <span className="text-label-sm uppercase tracking-wider text-muted font-medium">Active Buyers</span>
+                  <p className="text-headline-md font-semibold text-on-surface tabular-nums mt-1.5">
+                    {formatNumber(custReport.summary.registeredCustomersInRange)}
+                  </p>
+                  <p className="text-label-sm text-muted mt-0.5">Distinct registered customers</p>
+                </Card>
+
+                <Card className="p-4">
+                  <span className="text-label-sm uppercase tracking-wider text-muted font-medium">New Customers</span>
+                  <p className="text-headline-md font-semibold text-primary-container tabular-nums mt-1.5">
+                    {formatNumber(custReport.summary.newCustomersCount)}
+                  </p>
+                  <p className="text-label-sm text-muted mt-0.5">Added in selected range</p>
+                </Card>
+
+                <Card className="p-4">
+                  <span className="text-label-sm uppercase tracking-wider text-muted font-medium">Repeat Buyers</span>
+                  <p className="text-headline-md font-semibold text-on-surface tabular-nums mt-1.5">
+                    {formatNumber(custReport.summary.repeatCustomersCount)}
+                  </p>
+                  <p className="text-label-sm text-muted mt-0.5">2+ completed orders in range</p>
+                </Card>
+
+                <Card className="p-4">
+                  <span className="text-label-sm uppercase tracking-wider text-muted font-medium">Registered vs Walk-in</span>
+                  <p className="text-body-md font-semibold text-on-surface tabular-nums mt-1.5">
+                    {formatCurrency(custReport.summary.registeredSalesTotal)}
+                  </p>
+                  <p className="text-label-sm text-muted tabular-nums mt-0.5">
+                    {custReport.summary.registeredSalesCount} reg • {custReport.summary.walkInSalesCount} walk-in ({formatCurrency(custReport.summary.walkInSalesTotal)})
+                  </p>
+                </Card>
+              </div>
+
+              <p className="text-label-sm text-muted">
+                Customer metrics reflect completed gross sales revenue only — separate from inventory valuation and purchase expenditure.
+              </p>
+
+              {custReport.topCustomers.length === 0 ? (
+                <EmptyState
+                  icon={Users}
+                  title="No customer sales in this period"
+                  description="No completed sales linked to registered customers match your date range or search."
+                />
+              ) : (
+                <>
+                  <Table>
+                    <TableHeader>
+                      <TableRow density="compact">
+                        <TableHead className="px-3">Customer</TableHead>
+                        <TableHead className="px-2.5 whitespace-nowrap">Phone</TableHead>
+                        <TableHead align="right" className="px-2">Orders</TableHead>
+                        <TableHead align="right" className="px-2">Units</TableHead>
+                        <TableHead align="right" className="px-2.5">Total Spending</TableHead>
+                        <TableHead align="right" className="px-2.5">Avg Order</TableHead>
+                        <TableHead className="px-3 whitespace-nowrap">Last Purchase</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {custReport.topCustomers.map((row) => (
+                        <TableRow key={row.customerId}>
+                          <TableCell className="px-3">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-medium text-on-surface">{row.name}</span>
+                              {row.isArchived && <Badge variant="secondary" size="sm">Archived</Badge>}
+                            </div>
+                            {row.snapshotName && row.snapshotName !== row.name && (
+                              <span className="text-label-sm text-muted block">
+                                Latest invoice: {row.snapshotName}
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell className="px-2.5 text-body-sm text-on-surface-variant whitespace-nowrap tabular-nums">
+                            {row.phone || '—'}
+                          </TableCell>
+                          <TableCell align="right" tabular className="px-2 text-on-surface-variant">
+                            {formatNumber(row.orderCount)}
+                          </TableCell>
+                          <TableCell align="right" tabular className="px-2 text-on-surface-variant">
+                            {formatNumber(row.unitsPurchased)}
+                          </TableCell>
+                          <TableCell align="right" tabular className="px-2.5 font-semibold text-primary-container whitespace-nowrap">
+                            {formatCurrency(row.totalSpending)}
+                          </TableCell>
+                          <TableCell align="right" tabular className="px-2.5 text-on-surface-variant whitespace-nowrap">
+                            {formatCurrency(row.averageOrderValue)}
+                          </TableCell>
+                          <TableCell className="px-3 text-body-sm text-on-surface-variant whitespace-nowrap tabular-nums">
+                            {formatDateTime(row.lastPurchaseDate)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+
+                  <Card className="p-3 flex items-center justify-between gap-3">
+                    <span className="text-body-sm text-on-surface-variant tabular-nums">
+                      Page <strong className="text-on-surface">{custPagination.page}</strong> of{' '}
+                      <strong className="text-on-surface">{custPagination.totalPages}</strong> ({custPagination.total} customers)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button size="sm" variant="outline" iconLeft={ChevronLeft} disabled={!custPagination.hasPrevPage || isLoading} onClick={() => setCustPage((p) => Math.max(1, p - 1))}>
+                        Prev
+                      </Button>
+                      <Button size="sm" variant="outline" iconRight={ChevronRight} disabled={!custPagination.hasNextPage || isLoading} onClick={() => setCustPage((p) => p + 1)}>
                         Next
                       </Button>
                     </div>

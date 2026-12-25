@@ -28,7 +28,12 @@ export const PrintableInvoice = ({ sale, className = '' }) => {
   const shopName = settings?.shopName || 'Stockroom Boutique';
   const storeAddress = settings?.storeAddress || '';
   const paymentLabel = PAYMENT_METHOD_LABELS[sale.paymentMethod] || sale.paymentMethod;
-  const hasCustomer = Boolean(sale.customerName || sale.customerPhone);
+  const snapshot = sale.customerSnapshot || {};
+  const billName = snapshot.name || sale.customerName || '';
+  const billPhone = snapshot.phone || sale.customerPhone || '';
+  const billEmail = snapshot.email || '';
+  const billAddress = snapshot.address || '';
+  const hasCustomer = Boolean(billName || billPhone || billEmail || billAddress);
 
   return (
     <div
@@ -75,10 +80,16 @@ export const PrintableInvoice = ({ sale, className = '' }) => {
           {hasCustomer ? (
             <div className="space-y-0.5">
               <p className="font-medium text-on-surface">
-                {sale.customerName || 'Walk-in Customer'}
+                {billName || 'Walk-in Customer'}
               </p>
-              {sale.customerPhone && (
-                <p className="text-on-surface-variant tabular-nums">{sale.customerPhone}</p>
+              {billPhone && (
+                <p className="text-on-surface-variant tabular-nums">{billPhone}</p>
+              )}
+              {billEmail && (
+                <p className="text-on-surface-variant">{billEmail}</p>
+              )}
+              {billAddress && (
+                <p className="text-on-surface-variant whitespace-pre-line">{billAddress}</p>
               )}
             </div>
           ) : (

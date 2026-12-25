@@ -7,7 +7,7 @@ process.env.JWT_EXPIRES_IN = '1h';
 process.env.COOKIE_NAME = 'stockroom_token';
 
 const app = require('../app');
-const { Product, Sale, StockTransaction, Settings } = require('../models');
+const { Product, Sale, Customer, StockTransaction, Settings } = require('../models');
 const reportController = require('../controllers/reportController');
 const { buildCsv, escapeCsvField } = require('../utils/csv');
 
@@ -77,6 +77,7 @@ async function runReportTests() {
   const origTxAgg = StockTransaction.aggregate;
   const origTxFind = StockTransaction.find;
   const origTxCount = StockTransaction.countDocuments;
+  const origCustCount = Customer.countDocuments;
 
   try {
     // -------------------------------------------------------------
@@ -388,6 +389,69 @@ async function runReportTests() {
       txCsvRes.statusCode === 200 && txCsvRes.responseData.includes(',10,-3,7,'),
       'Transactions CSV export preserves negative numeric changeAmount (-3) without quote prefix'
     );
+
+    // -------------------------------------------------------------
+    // Test Group 6: Customers Report & CSV Export (Phase 17)
+    // -------------------------------------------------------------
+    console.log('\n[Test Group 6: Customers Report & CSV Export]');
+    const custIdA = new mongoose.Types.ObjectId();
+    Sale.aggregate = async (pipeline) => {
+      const isSplit = pipeline.some((s) => s.$group && s.$group._id && s.$group._id.$cond);
+      if (isSplit) {
+        return [
+          { _id: 'registered', salesCount: 3, salesTotal: 4500 },
+          { _id: 'walk_in', salesCount: 2, salesTotal: 900 },
+        ];
+      }
+      return [
+        {
+          _id: custIdA,
+          orderCount: 3,
+          unitsPurchased: 7,
+          totalSpending: 4500,
+          lastPurchaseDate: new Date('2026-12-24T09:00:00Z'),
+          snapshotName: '=SUM(A1)',
+          name: 'Asha Old',
+          phone: '9876543210',
+          email: 'asha@example.com',
+          isArchived: true,
+        },
+      ];
+    };
+    Customer.countDocuments = async () => 2;
+
+    const custRepRes = createMockRes();
+    await reportController.getCustomersReport(
+      { query: { startDate: '2026-12-01', endDate: '2026-12-31', tzOffset: '-330' } },
+      custRepRes,
+      () => {}
+    );
+    const cr = custRepRes.responseData.data;
+    assert(
+      custRepRes.statusCode === 200 &&
+        cr.summary.registeredCustomersInRange === 1 &&
+        cr.summary.newCustomersCount === 2 &&
+        cr.summary.repeatCustomersCount === 1 &&
+        cr.summary.registeredSalesTotal === 4500 &&
+        cr.summary.walkInSalesTotal === 900 &&
+        cr.topCustomers[0].isArchived === true &&
+        cr.topCustomers[0].averageOrderValue === 1500,
+      'GET /api/reports/customers returns split summary, archived buyer reconciliation & AOV'
+    );
+
+    const custCsvRes = createMockRes();
+    await reportController.exportCsvReport(
+      { params: { dataset: 'customers' }, query: { startDate: '2026-12-01', endDate: '2026-12-31', tzOffset: '-330' } },
+      custCsvRes,
+      () => {}
+    );
+    assert(
+      custCsvRes.statusCode === 200 &&
+        custCsvRes.responseData.startsWith('\uFEFF') &&
+        custCsvRes.responseData.includes("'=SUM(A1)") &&
+        custCsvRes.responseData.includes('4500'),
+      'Customers CSV export includes UTF-8 BOM and guards formula injection'
+    );
   } finally {
     Object.defineProperty(mongoose.connection, 'readyState', { value: origReadyState, configurable: true });
     Settings.findOne = origSettingsFindOne;
@@ -400,6 +464,7 @@ async function runReportTests() {
     StockTransaction.aggregate = origTxAgg;
     StockTransaction.find = origTxFind;
     StockTransaction.countDocuments = origTxCount;
+    Customer.countDocuments = origCustCount;
     server.close();
   }
 

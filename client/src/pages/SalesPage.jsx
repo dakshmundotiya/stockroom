@@ -314,9 +314,19 @@ export const SalesPage = () => {
                   </TableCell>
                   <TableCell className="px-2.5">
                     <div className="min-w-0 max-w-[180px]">
-                      <span className="text-body-sm font-medium text-on-surface block truncate">
-                        {sale.customerName || 'Walk-in Customer'}
-                      </span>
+                      {sale.customerId ? (
+                        <Link
+                          to={`/customers?customerId=${sale.customerId}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="text-body-sm font-medium text-primary-container hover:underline block truncate"
+                        >
+                          {sale.customerName || 'Registered Customer'}
+                        </Link>
+                      ) : (
+                        <span className="text-body-sm font-medium text-on-surface block truncate">
+                          {sale.customerName || 'Walk-in Customer'}
+                        </span>
+                      )}
                       {sale.customerPhone && (
                         <span className="text-label-sm text-muted block truncate tabular-nums">
                           {sale.customerPhone}

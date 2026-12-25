@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { Product, Sale, Counter, StockTransaction } = require('../models');
+const { Product, Sale, Customer, Counter, StockTransaction } = require('../models');
 const { runInTransaction } = require('../utils/transaction');
 
 const PAYMENT_METHODS = Sale.PAYMENT_METHODS || ['CASH', 'UPI', 'CARD', 'OTHER'];
@@ -82,6 +82,11 @@ const serializeSale = (doc) => {
 
   const itemCount = items.reduce((sum, item) => sum + (item.quantity || 0), 0);
 
+  const snapshotName = obj.customerSnapshot?.name || obj.customerName || '';
+  const snapshotPhone = obj.customerSnapshot?.phone || obj.customerPhone || '';
+  const snapshotEmail = obj.customerSnapshot?.email || '';
+  const snapshotAddress = obj.customerSnapshot?.address || '';
+
   return {
     id,
     _id: id,
@@ -95,8 +100,15 @@ const serializeSale = (doc) => {
     paymentMethod: obj.paymentMethod,
     paymentStatus: obj.paymentStatus || 'PAID',
     status: obj.status || 'COMPLETED',
-    customerName: obj.customerName || '',
-    customerPhone: obj.customerPhone || '',
+    customerId: obj.customerId ? String(obj.customerId) : null,
+    customerSnapshot: {
+      name: snapshotName,
+      phone: snapshotPhone,
+      email: snapshotEmail,
+      address: snapshotAddress,
+    },
+    customerName: snapshotName,
+    customerPhone: snapshotPhone,
     note: obj.note || '',
     saleDate: obj.saleDate || obj.createdAt,
     createdBy,
@@ -163,6 +175,7 @@ const createSale = async (req, res, next) => {
       items: rawItems,
       discount: rawDiscount = 0,
       paymentMethod: rawPaymentMethod,
+      customerId: rawCustomerId = null,
       customerName: rawCustomerName = '',
       customerPhone: rawCustomerPhone = '',
       note: rawNote = '',
@@ -229,7 +242,19 @@ const createSale = async (req, res, next) => {
     }
     const discount = roundMoney(parsedDiscount);
 
-    // 4. Validate optional strings
+    // 4. Validate optional customerId & strings
+    const requestedCustomerId =
+      rawCustomerId !== null && rawCustomerId !== undefined && String(rawCustomerId).trim() !== ''
+        ? String(rawCustomerId).trim()
+        : null;
+    if (requestedCustomerId && !isValidObjectId(requestedCustomerId)) {
+      return res.status(400).json({
+        success: false,
+        error: 'InvalidCustomerId',
+        message: 'Invalid customer ID format.',
+      });
+    }
+
     const customerName = typeof rawCustomerName === 'string' ? rawCustomerName.trim() : '';
     const customerPhone = typeof rawCustomerPhone === 'string' ? rawCustomerPhone.trim() : '';
     const note = typeof rawNote === 'string' ? rawNote.trim() : '';
@@ -365,6 +390,36 @@ const createSale = async (req, res, next) => {
         });
       }
 
+      // Fetch authoritative customer record inside the transaction when linked
+      let resolvedCustomerId = null;
+      let resolvedCustomerSnapshot = {
+        name: customerName,
+        phone: customerPhone,
+        email: '',
+        address: '',
+      };
+
+      if (requestedCustomerId) {
+        const customerDoc = await Customer.findById(requestedCustomerId).session(session);
+        if (!customerDoc) {
+          throw httpError(404, 'CustomerNotFound', 'Selected customer no longer exists.');
+        }
+        if (customerDoc.isArchived) {
+          throw httpError(
+            400,
+            'CustomerArchived',
+            `Customer "${customerDoc.name}" is archived and cannot be linked to a new sale. Restore them or checkout as a walk-in.`
+          );
+        }
+        resolvedCustomerId = customerDoc._id;
+        resolvedCustomerSnapshot = {
+          name: customerDoc.name || '',
+          phone: customerDoc.phone || '',
+          email: customerDoc.email || '',
+          address: customerDoc.address || '',
+        };
+      }
+
       // Create immutable Sale invoice
       const salePayload = {
         invoiceNumber,
@@ -375,8 +430,10 @@ const createSale = async (req, res, next) => {
         paymentMethod,
         paymentStatus: 'PAID',
         status: 'COMPLETED',
-        customerName,
-        customerPhone,
+        customerId: resolvedCustomerId,
+        customerSnapshot: resolvedCustomerSnapshot,
+        customerName: resolvedCustomerSnapshot.name,
+        customerPhone: resolvedCustomerSnapshot.phone,
         note,
         saleDate,
         createdBy: performedBy,
@@ -393,7 +450,9 @@ const createSale = async (req, res, next) => {
         changeAmount: tr.changeAmount,
         newQuantity: tr.newQuantity,
         reason: `Sale (${invoiceNumber})`,
-        note: customerName ? `Sold to ${customerName} via ${paymentMethod}` : `Sold via ${paymentMethod}`,
+        note: resolvedCustomerSnapshot.name
+          ? `Sold to ${resolvedCustomerSnapshot.name} via ${paymentMethod}`
+          : `Sold via ${paymentMethod}`,
         referenceType: 'SALE',
         saleId: saleDoc._id,
         invoiceNumber,
@@ -464,7 +523,13 @@ const getSales = async (req, res, next) => {
     const trimmedSearch = String(search).trim();
     if (trimmedSearch) {
       const rx = new RegExp(escapeRegex(trimmedSearch), 'i');
-      filter.$or = [{ invoiceNumber: rx }, { customerName: rx }, { customerPhone: rx }];
+      filter.$or = [
+        { invoiceNumber: rx },
+        { customerName: rx },
+        { customerPhone: rx },
+        { 'customerSnapshot.name': rx },
+        { 'customerSnapshot.phone': rx },
+      ];
     }
 
     const normalizedMethod = String(paymentMethod).trim().toUpperCase();

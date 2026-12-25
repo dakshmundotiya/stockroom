@@ -7,7 +7,7 @@ process.env.JWT_EXPIRES_IN = '1h';
 process.env.COOKIE_NAME = 'stockroom_token';
 
 const app = require('../app');
-const { Sale, Counter, Product, StockTransaction } = require('../models');
+const { Sale, Counter, Product, Customer, StockTransaction } = require('../models');
 const saleController = require('../controllers/saleController');
 
 console.log('=== Running Phase 14 Sales & Billing (POS) Test Suite ===\n');
@@ -104,6 +104,7 @@ async function runSalesTests() {
   const origSaleFind = Sale.find;
   const origSaleCount = Sale.countDocuments;
   const origSaleAgg = Sale.aggregate;
+  const origCustFindById = Customer.findById;
   const origTxInsertMany = StockTransaction.insertMany;
 
   try {
@@ -405,6 +406,91 @@ async function runSalesTests() {
         sumRes.responseData.data.todaySalesCount === 4,
       'GET /api/sales/summary returns today revenue and count'
     );
+
+    // -------------------------------------------------------------
+    // Test Group 6: Customer Linking & Immutable Snapshot (Phase 17)
+    // -------------------------------------------------------------
+    console.log('\n[Test Group 6: Customer Linking & Immutable Snapshot]');
+    const activeCustId = new mongoose.Types.ObjectId();
+    const archivedCustId = new mongoose.Types.ObjectId();
+    const activeCust = {
+      _id: activeCustId,
+      name: 'Meera Kulkarni',
+      phone: '+91 98765 43210',
+      email: 'meera@example.com',
+      address: 'MG Road, Pune',
+      isArchived: false,
+    };
+    const archivedCust = {
+      _id: archivedCustId,
+      name: 'Old Customer',
+      phone: '9000000000',
+      isArchived: true,
+    };
+    Customer.findById = (id) => ({
+      session: async () => {
+        if (String(id) === String(activeCustId)) return activeCust;
+        if (String(id) === String(archivedCustId)) return archivedCust;
+        return null;
+      },
+    });
+
+    const linkedRes = createMockRes();
+    await saleController.createSale(
+      {
+        user: { _id: userId },
+        body: {
+          items: [{ productId: prodBId, quantity: 1 }],
+          paymentMethod: 'UPI',
+          customerId: String(activeCustId),
+          customerSnapshot: { name: 'Spoofed Name' },
+        },
+      },
+      linkedRes,
+      () => {}
+    );
+    assert(
+      linkedRes.statusCode === 201 &&
+        linkedRes.responseData.data.customerId === String(activeCustId) &&
+        linkedRes.responseData.data.customerSnapshot.name === 'Meera Kulkarni' &&
+        linkedRes.responseData.data.customerSnapshot.email === 'meera@example.com' &&
+        linkedRes.responseData.data.customerName === 'Meera Kulkarni',
+      'Linked sale freezes authoritative server-side customerSnapshot & ignores spoofed payload'
+    );
+
+    activeCust.name = 'Meera K. Deshmukh';
+    assert(
+      linkedRes.responseData.data.customerSnapshot.name === 'Meera Kulkarni',
+      'Editing customer record leaves previously saved sale snapshot unchanged'
+    );
+
+    const archCustRes = createMockRes();
+    await saleController.createSale(
+      {
+        user: { _id: userId },
+        body: { items: [{ productId: prodBId, quantity: 1 }], paymentMethod: 'CASH', customerId: String(archivedCustId) },
+      },
+      archCustRes,
+      () => {}
+    );
+    assert(
+      archCustRes.statusCode === 400 && archCustRes.responseData.error === 'CustomerArchived',
+      'Checkout rejects archived customerId with 400 CustomerArchived'
+    );
+
+    const missingCustRes = createMockRes();
+    await saleController.createSale(
+      {
+        user: { _id: userId },
+        body: { items: [{ productId: prodBId, quantity: 1 }], paymentMethod: 'CASH', customerId: String(new mongoose.Types.ObjectId()) },
+      },
+      missingCustRes,
+      () => {}
+    );
+    assert(
+      missingCustRes.statusCode === 404 && missingCustRes.responseData.error === 'CustomerNotFound',
+      'Checkout rejects missing customerId with 404 CustomerNotFound'
+    );
   } finally {
     Object.defineProperty(mongoose.connection, 'readyState', { value: origReadyState, configurable: true });
     mongoose.startSession = origStartSession;
@@ -417,6 +503,7 @@ async function runSalesTests() {
     Sale.find = origSaleFind;
     Sale.countDocuments = origSaleCount;
     Sale.aggregate = origSaleAgg;
+    Customer.findById = origCustFindById;
     StockTransaction.insertMany = origTxInsertMany;
     server.close();
   }

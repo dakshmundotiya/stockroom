@@ -27,6 +27,8 @@ import Modal from '../components/common/Modal';
 import EmptyState from '../components/common/EmptyState';
 import { Skeleton } from '../components/common/Skeleton';
 import PrintableInvoice from '../components/sales/PrintableInvoice';
+import CustomerPicker from '../components/pos/CustomerPicker';
+import CustomerFormModal from '../components/customers/CustomerFormModal';
 import { useToast } from '../context/ToastContext';
 import { useInventory } from '../context/InventoryContext';
 import productService from '../services/productService';
@@ -85,6 +87,9 @@ export const PosPage = () => {
   const [paymentMethod, setPaymentMethod] = useState('CASH');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [isNewCustomerOpen, setIsNewCustomerOpen] = useState(false);
+  const [newCustomerSeedName, setNewCustomerSeedName] = useState('');
   const [note, setNote] = useState('');
   const [checkoutError, setCheckoutError] = useState('');
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
@@ -256,6 +261,7 @@ export const PosPage = () => {
   const handleClearCart = () => {
     setCart([]);
     setDiscountInput('');
+    setSelectedCustomer(null);
     setCustomerName('');
     setCustomerPhone('');
     setNote('');
@@ -293,8 +299,9 @@ export const PosPage = () => {
         })),
         discount,
         paymentMethod,
-        customerName: customerName.trim(),
-        customerPhone: customerPhone.trim(),
+        customerId: selectedCustomer?.id || null,
+        customerName: selectedCustomer ? '' : customerName.trim(),
+        customerPhone: selectedCustomer ? '' : customerPhone.trim(),
         note: note.trim(),
         clientRequestId,
       });
@@ -643,27 +650,26 @@ export const PosPage = () => {
                 </div>
               </div>
 
-              {/* Optional Customer Info */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <Input
-                  label="Customer Name"
-                  placeholder="Optional"
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  maxLength={100}
-                  size="sm"
-                  disabled={isCheckingOut}
-                />
-                <Input
-                  label="Phone"
-                  placeholder="Optional"
-                  value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
-                  maxLength={30}
-                  size="sm"
-                  disabled={isCheckingOut}
-                />
-              </div>
+              {/* Optional Customer Selection / Inline Quick Create (preserves cart) */}
+              <CustomerPicker
+                selectedCustomer={selectedCustomer}
+                onSelectCustomer={(cust) => {
+                  setSelectedCustomer(cust);
+                  if (cust) {
+                    setCustomerName('');
+                    setCustomerPhone('');
+                  }
+                }}
+                onOpenNewCustomer={(seed) => {
+                  setNewCustomerSeedName(seed || '');
+                  setIsNewCustomerOpen(true);
+                }}
+                walkInName={customerName}
+                walkInPhone={customerPhone}
+                onWalkInNameChange={(e) => setCustomerName(e.target.value)}
+                onWalkInPhoneChange={(e) => setCustomerPhone(e.target.value)}
+                disabled={isCheckingOut}
+              />
 
               <Input
                 label="Note (Optional)"
@@ -746,12 +752,14 @@ export const PosPage = () => {
               <span className="text-on-surface-variant">Payment Method</span>
               <span className="font-medium">{paymentMethod}</span>
             </div>
-            {customerName.trim() && (
-              <div className="flex justify-between">
-                <span className="text-on-surface-variant">Customer</span>
-                <span className="font-medium">{customerName.trim()}</span>
-              </div>
-            )}
+            <div className="flex justify-between">
+              <span className="text-on-surface-variant">Customer</span>
+              <span className="font-medium text-right">
+                {selectedCustomer
+                  ? selectedCustomer.name
+                  : customerName.trim() || 'Walk-in Customer'}
+              </span>
+            </div>
             <hr className="border-border-default" />
             <div className="flex justify-between text-body-md font-semibold">
               <span>Grand Total</span>
@@ -792,6 +800,26 @@ export const PosPage = () => {
       >
         {completedSale && <PrintableInvoice sale={completedSale} />}
       </Modal>
+
+      {/* Inline New Customer Modal (never resets POS cart) */}
+      <CustomerFormModal
+        isOpen={isNewCustomerOpen}
+        onClose={() => setIsNewCustomerOpen(false)}
+        initialName={newCustomerSeedName}
+        titleOverride="Add Customer for Checkout"
+        onSaved={(newCust) => {
+          if (newCust) {
+            setSelectedCustomer(newCust);
+            setCustomerName('');
+            setCustomerPhone('');
+          }
+        }}
+        onSelectExisting={(match) => {
+          setSelectedCustomer(match);
+          setCustomerName('');
+          setCustomerPhone('');
+        }}
+      />
     </div>
   );
 };
