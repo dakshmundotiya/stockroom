@@ -7,7 +7,7 @@ process.env.JWT_EXPIRES_IN = '1h';
 process.env.COOKIE_NAME = 'stockroom_token';
 
 const app = require('../app');
-const { Product, Sale, Customer, StockTransaction, Settings } = require('../models');
+const { Product, Sale, Customer, Expense, StockTransaction, Settings } = require('../models');
 const reportController = require('../controllers/reportController');
 const { buildCsv, escapeCsvField } = require('../utils/csv');
 
@@ -78,6 +78,9 @@ async function runReportTests() {
   const origTxFind = StockTransaction.find;
   const origTxCount = StockTransaction.countDocuments;
   const origCustCount = Customer.countDocuments;
+  const origExpAgg = Expense.aggregate;
+  const origExpCount = Expense.countDocuments;
+  const origExpFind = Expense.find;
 
   try {
     // -------------------------------------------------------------
@@ -452,6 +455,129 @@ async function runReportTests() {
         custCsvRes.responseData.includes('4500'),
       'Customers CSV export includes UTF-8 BOM and guards formula injection'
     );
+
+    // -------------------------------------------------------------
+    // Test Group 7: Profit Report & CSV Exports (Phase 18)
+    // -------------------------------------------------------------
+    console.log('\n[Test Group 7: Profit Report & CSV Exports]');
+    Settings.findOne = () => ({ lean: async () => ({ currency: 'INR' }) });
+    Sale.aggregate = async (pipeline) => {
+      const isSeries = pipeline.some((s) => s.$group && s.$group._id && s.$group._id.period);
+      if (isSeries) {
+        return [{ _id: { period: '2026-12', currency: 'INR' }, salesCount: 2, subtotal: 1000, discounts: 100, revenue: 900, cogs: 500 }];
+      }
+      return [{ _id: 'INR', salesCount: 2, subtotal: 1000, discounts: 100, revenue: 900, cogs: 500 }];
+    };
+    Expense.aggregate = async (pipeline) => {
+      const isSeries = pipeline.some((s) => s.$group && s.$group._id && s.$group._id.period);
+      if (isSeries) return [{ _id: { period: '2026-12', currency: 'INR' }, total: 1200, count: 1 }];
+      if (pipeline.some((s) => s.$group && s.$group._id && s.$group._id.category)) {
+        return [{ _id: { currency: 'INR', category: 'Rent' }, total: 1200, count: 1 }];
+      }
+      if (pipeline.some((s) => s.$group && s.$group._id && s.$group._id.paymentMethod)) {
+        return [{ _id: { currency: 'INR', paymentMethod: 'UPI' }, total: 1200, count: 1 }];
+      }
+      return [{ _id: 'INR', total: 1200, count: 1 }];
+    };
+
+    const profitRes = createMockRes();
+    await reportController.getProfitReport(
+      { query: { startDate: '2026-12-01', endDate: '2026-12-31', tzOffset: '-330', groupBy: 'month' } },
+      profitRes, () => {}
+    );
+    assert(
+      profitRes.statusCode === 200 &&
+        profitRes.responseData.data.summary.grossProfit === 400 &&
+        profitRes.responseData.data.summary.netOperatingProfit === -800 &&
+        profitRes.responseData.data.combinedProfitSafe === true,
+      'GET /api/reports/profit calculates Gross Profit (400) and Net Operating Loss (-800)'
+    );
+
+    const profitCsvRes = createMockRes();
+    await reportController.exportCsvReport(
+      { params: { dataset: 'profit-summary' }, query: { startDate: '2026-12-01', endDate: '2026-12-31', tzOffset: '-330', groupBy: 'month' } },
+      profitCsvRes, () => {}
+    );
+    assert(
+      profitCsvRes.statusCode === 200 &&
+        profitCsvRes.responseData.includes('Net Operating Profit (before tax)') &&
+        profitCsvRes.responseData.includes(',-800,'),
+      'profit-summary CSV preserves negative net operating profit (-800) without quote prefix'
+    );
+
+    // Mixed-currency safety test in profit-summary CSV (store INR + USD expense)
+    Expense.aggregate = async (pipeline) => {
+      const isSeries = pipeline.some((s) => s.$group && s.$group._id && s.$group._id.period);
+      if (isSeries) return [{ _id: { period: '2026-12', currency: 'USD' }, total: 25, count: 1 }];
+      if (pipeline.some((s) => s.$group && s.$group._id && s.$group._id.category)) {
+        return [{ _id: { currency: 'USD', category: 'Marketing' }, total: 25, count: 1 }];
+      }
+      if (pipeline.some((s) => s.$group && s.$group._id && s.$group._id.paymentMethod)) {
+        return [{ _id: { currency: 'USD', paymentMethod: 'CARD' }, total: 25, count: 1 }];
+      }
+      return [{ _id: 'USD', total: 25, count: 1 }];
+    };
+    const mixedCsvRes = createMockRes();
+    await reportController.exportCsvReport(
+      { params: { dataset: 'profit-summary' }, query: { startDate: '2026-12-01', endDate: '2026-12-31', tzOffset: '-330', groupBy: 'month' } },
+      mixedCsvRes, () => {}
+    );
+    assert(
+      mixedCsvRes.statusCode === 200 && mixedCsvRes.responseData.includes('MIXED_CURRENCIES_NOT_COMBINED'),
+      'profit-summary CSV refuses to combine mixed INR and USD profit figures'
+    );
+
+    // Unclassified legacy sales test in profit-summary CSV
+    Sale.aggregate = async (pipeline) => {
+      const isSeries = pipeline.some((s) => s.$group && s.$group._id && s.$group._id.period);
+      if (isSeries) {
+        return [{ _id: { period: '2026-12', currency: 'UNSPECIFIED' }, salesCount: 4, subtotal: 23499, discounts: 99, revenue: 23400, cogs: 12150 }];
+      }
+      return [{ _id: 'UNSPECIFIED', salesCount: 4, subtotal: 23499, discounts: 99, revenue: 23400, cogs: 12150 }];
+    };
+    Expense.aggregate = async () => [];
+    const unclassCsvRes = createMockRes();
+    await reportController.exportCsvReport(
+      { params: { dataset: 'profit-summary' }, query: { startDate: '2026-12-01', endDate: '2026-12-31', tzOffset: '-330', groupBy: 'month' } },
+      unclassCsvRes, () => {}
+    );
+    assert(
+      unclassCsvRes.statusCode === 200 &&
+        unclassCsvRes.responseData.includes('Unclassified Sales Count') &&
+        unclassCsvRes.responseData.includes('UNSPECIFIED_SALES_NOT_COMBINED') &&
+        unclassCsvRes.responseData.includes('23400'),
+      'profit-summary CSV exposes UNSPECIFIED sales separately and suppresses combined profit'
+    );
+
+    Expense.countDocuments = async () => 1;
+    Expense.find = () => ({
+      sort() { return this; },
+      populate() { return this; },
+      then(resolve) {
+        resolve([{
+          title: '=HACK()',
+          category: 'Rent',
+          expenseDate: new Date('2026-12-10T00:00:00Z'),
+          currency: 'INR',
+          amount: 1200,
+          paymentMethod: 'UPI',
+          referenceNumber: 'REF-1',
+          description: '',
+          notes: '',
+          isArchived: false,
+          editHistory: [],
+          createdBy: { username: 'Owner' },
+        }]);
+      },
+    });
+    const expCsvRes = createMockRes();
+    await reportController.exportCsvReport({ params: { dataset: 'expenses' }, query: {} }, expCsvRes, () => {});
+    assert(
+      expCsvRes.statusCode === 200 &&
+        expCsvRes.responseData.startsWith('\uFEFF') &&
+        expCsvRes.responseData.includes("'=HACK()"),
+      'expenses CSV export includes UTF-8 BOM and guards formula injection'
+    );
   } finally {
     Object.defineProperty(mongoose.connection, 'readyState', { value: origReadyState, configurable: true });
     Settings.findOne = origSettingsFindOne;
@@ -465,6 +591,9 @@ async function runReportTests() {
     StockTransaction.find = origTxFind;
     StockTransaction.countDocuments = origTxCount;
     Customer.countDocuments = origCustCount;
+    Expense.aggregate = origExpAgg;
+    Expense.countDocuments = origExpCount;
+    Expense.find = origExpFind;
     server.close();
   }
 

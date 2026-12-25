@@ -7,7 +7,7 @@ process.env.JWT_EXPIRES_IN = '1h';
 process.env.COOKIE_NAME = 'stockroom_token';
 
 const app = require('../app');
-const { Product, StockTransaction, Sale, Purchase, Customer } = require('../models');
+const { Product, StockTransaction, Sale, Purchase, Customer, Expense, Settings } = require('../models');
 const dashboardController = require('../controllers/dashboardController');
 const stockController = require('../controllers/stockController');
 
@@ -76,6 +76,8 @@ async function runDashboardTests() {
   const origPurchaseCount = Purchase.countDocuments;
   const origPurchaseFind = Purchase.find;
   const origCustomerCount = Customer.countDocuments;
+  const origExpenseAgg = Expense.aggregate;
+  const origSettingsFindOne = Settings.findOne;
 
   try {
     // -------------------------------------------------------------
@@ -290,6 +292,8 @@ async function runDashboardTests() {
       then(resolve) { resolve([]); },
     });
     Customer.countDocuments = async () => 7;
+    Expense.aggregate = async () => [];
+    Settings.findOne = () => ({ lean: async () => ({ currency: 'INR' }) });
 
     capturedPipelines = [];
     Product.aggregate = async (pipeline) => {
@@ -361,6 +365,12 @@ async function runDashboardTests() {
         ov.customerSummary?.newCustomersThisMonth === 7,
       'Overview includes compact customerSummary separate from inventory valuation'
     );
+    assert(
+      ov.profitSummary?.storeCurrency === 'INR' &&
+        ov.profitSummary?.month?.combinedProfitSafe === true &&
+        ov.profitSummary?.today !== undefined,
+      'Overview includes profitSummary with before-tax operational profit metrics'
+    );
   } finally {
     Object.defineProperty(mongoose.connection, 'readyState', { value: origReadyState, configurable: true });
     Product.aggregate = origProdAggregate;
@@ -372,6 +382,8 @@ async function runDashboardTests() {
     Purchase.countDocuments = origPurchaseCount;
     Purchase.find = origPurchaseFind;
     Customer.countDocuments = origCustomerCount;
+    Expense.aggregate = origExpenseAgg;
+    Settings.findOne = origSettingsFindOne;
     server.close();
   }
 

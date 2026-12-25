@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { Product, Sale, Customer, Counter, StockTransaction } = require('../models');
+const { Product, Sale, Customer, Counter, StockTransaction, Settings } = require('../models');
 const { runInTransaction } = require('../utils/transaction');
 
 const PAYMENT_METHODS = Sale.PAYMENT_METHODS || ['CASH', 'UPI', 'CARD', 'OTHER'];
@@ -100,6 +100,7 @@ const serializeSale = (doc) => {
     paymentMethod: obj.paymentMethod,
     paymentStatus: obj.paymentStatus || 'PAID',
     status: obj.status || 'COMPLETED',
+    currency: obj.currency || null,
     customerId: obj.customerId ? String(obj.customerId) : null,
     customerSnapshot: {
       name: snapshotName,
@@ -420,6 +421,10 @@ const createSale = async (req, res, next) => {
         };
       }
 
+      // Read authoritative store currency snapshot inside the checkout transaction
+      const settingsDoc = await Settings.findOne({ singletonKey: 'default' }).session(session);
+      const saleCurrency = settingsDoc?.currency === 'USD' ? 'USD' : 'INR';
+
       // Create immutable Sale invoice
       const salePayload = {
         invoiceNumber,
@@ -430,6 +435,7 @@ const createSale = async (req, res, next) => {
         paymentMethod,
         paymentStatus: 'PAID',
         status: 'COMPLETED',
+        currency: saleCurrency,
         customerId: resolvedCustomerId,
         customerSnapshot: resolvedCustomerSnapshot,
         customerName: resolvedCustomerSnapshot.name,

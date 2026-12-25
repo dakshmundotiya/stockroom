@@ -17,6 +17,7 @@ import {
   Receipt,
   ClipboardList,
   Users,
+  Wallet,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -38,6 +39,7 @@ import { CardSkeleton, Skeleton, TableRowSkeleton } from '../components/common/S
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/common/Table';
 import { useToast } from '../context/ToastContext';
 import { useInventory } from '../context/InventoryContext';
+import { formatCurrency as formatMoney } from '../utils/currency';
 import dashboardService from '../services/dashboardService';
 
 const STATUS_COLORS = {
@@ -177,6 +179,7 @@ export const DashboardPage = () => {
   const recentSales = overview?.recentSales || [];
   const purchaseSummary = overview?.purchaseSummary;
   const customerSummary = overview?.customerSummary;
+  const profitSummary = overview?.profitSummary;
   const stockDistribution = overview?.stockDistribution || [];
   const categoryDistribution = overview?.categoryDistribution || [];
   const recentProducts = overview?.recentProducts || [];
@@ -515,6 +518,173 @@ export const DashboardPage = () => {
                 </CardContent>
               </Card>
             </div>
+          )}
+
+          {/* Profit & Operating Expenses Panel (before tax — excludes inventory purchases) */}
+          {profitSummary && (
+            <Card className="p-4 sm:p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-border-default">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="font-title-sm font-semibold text-on-surface flex items-center gap-1.5">
+                      <Wallet className="w-4 h-4 text-primary-container" />
+                      Profit & Operating Expenses
+                    </h2>
+                    <Badge variant="neutral" size="sm">Before Tax</Badge>
+                  </div>
+                  <p className="text-label-sm text-muted mt-0.5">
+                    Operational estimate using historical sale cost snapshots — excludes inventory purchase payments and tax filings.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 text-label-sm font-medium shrink-0">
+                  <Link to="/expenses" className="text-primary-container hover:underline whitespace-nowrap">
+                    View Expenses
+                  </Link>
+                  <Link to="/reports" className="text-primary-container hover:underline whitespace-nowrap">
+                    Profit Report
+                  </Link>
+                </div>
+              </div>
+
+              {(profitSummary.month?.hasMixedCurrencies || profitSummary.month?.hasUnclassifiedSales) && (
+                <div className="p-2.5 rounded-lg bg-[#fdf4e7] border border-[#f9e2b8] flex items-start gap-2 text-[#8a5200] text-label-sm">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    {profitSummary.month?.hasUnclassifiedSales && (
+                      <p>
+                        <strong>{profitSummary.month.unclassifiedSales.salesCount} unclassified legacy {profitSummary.month.unclassifiedSales.salesCount === 1 ? 'sale' : 'sales'}</strong>{' '}
+                        (revenue {formatNumber(profitSummary.month.unclassifiedSales.revenue)} — currency not recorded). Excluded from {profitSummary.storeCurrency} profit calculations; Net Operating Profit (before tax) is not combined.
+                      </p>
+                    )}
+                    {profitSummary.month?.hasMixedCurrencies && (
+                      <p>
+                        Mixed-currency records detected ({profitSummary.month.mixedCurrencies.join(', ')}). Combined Net Operating Profit (before tax) is hidden to avoid summing different currencies.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Gross Profit (Today & Month) */}
+                <div className="p-3.5 rounded-lg bg-surface-canvas border border-border-default space-y-1.5">
+                  <span className="text-label-sm uppercase tracking-wider text-muted font-medium">
+                    Gross Profit (This Month)
+                  </span>
+                  <div className="flex items-baseline gap-2 flex-wrap">
+                    <span
+                      className={`text-headline-md font-semibold tabular-nums ${
+                        (profitSummary.month?.grossProfit ?? 0) < 0 ? 'text-error' : 'text-primary-container'
+                      }`}
+                    >
+                      {formatMoney(profitSummary.month?.grossProfit ?? 0, profitSummary.storeCurrency)}
+                    </span>
+                    <Badge variant={(profitSummary.month?.grossProfit ?? 0) < 0 ? 'out-of-stock' : 'in-stock'} size="sm" className="tabular-nums">
+                      {profitSummary.month?.grossMarginPct ?? 0}%
+                    </Badge>
+                  </div>
+                  <p className="text-label-sm text-muted tabular-nums">
+                    Today:{' '}
+                    <strong className="text-on-surface">
+                      {formatMoney(profitSummary.today?.grossProfit ?? 0, profitSummary.storeCurrency)}
+                    </strong>{' '}
+                    ({profitSummary.today?.grossMarginPct ?? 0}%)
+                  </p>
+                </div>
+
+                {/* Operating Expenses (This Month) */}
+                <div className="p-3.5 rounded-lg bg-surface-canvas border border-border-default space-y-2">
+                  <span className="text-label-sm uppercase tracking-wider text-muted font-medium block">
+                    Operating Expenses (This Month)
+                  </span>
+                  {profitSummary.month?.hasMixedCurrencies ? (
+                    <div className="space-y-1">
+                      {(profitSummary.month.expensesByCurrency || []).map((g) => (
+                        <p key={g.currency} className="text-body-md font-semibold text-on-surface tabular-nums">
+                          {formatMoney(g.total, g.currency)}{' '}
+                          <span className="text-label-sm font-normal text-muted">({g.currency})</span>
+                        </p>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex items-baseline gap-2 flex-wrap">
+                      <span className="text-headline-md font-semibold text-on-surface tabular-nums">
+                        {formatMoney(profitSummary.month?.operatingExpenses ?? 0, profitSummary.storeCurrency)}
+                      </span>
+                      <span className="text-label-sm text-muted tabular-nums">
+                        {profitSummary.month?.expenseCount ?? 0} {(profitSummary.month?.expenseCount ?? 0) === 1 ? 'entry' : 'entries'}
+                      </span>
+                    </div>
+                  )}
+
+                  {profitSummary.expenseBreakdown?.length > 0 && !profitSummary.month?.hasMixedCurrencies ? (
+                    <div className="space-y-1 pt-1">
+                      {profitSummary.expenseBreakdown.slice(0, 3).map((cat) => (
+                        <div key={cat.category} className="space-y-0.5">
+                          <div className="flex items-center justify-between text-label-sm gap-2">
+                            <span className="text-on-surface-variant truncate">{cat.category}</span>
+                            <span className="text-on-surface font-medium tabular-nums shrink-0">
+                              {cat.sharePct}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-border-default overflow-hidden">
+                            <div
+                              className="h-full bg-primary-container rounded-full"
+                              style={{ width: `${Math.min(100, Math.max(2, cat.sharePct))}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-label-sm text-muted">Excludes inventory purchases</p>
+                  )}
+                </div>
+
+                {/* Net Operating Profit (before tax) */}
+                <div className="p-3.5 rounded-lg bg-surface-canvas border border-border-default space-y-1.5">
+                  <span className="text-label-sm uppercase tracking-wider text-muted font-medium">
+                    Net Operating Profit (before tax)
+                  </span>
+                  {profitSummary.month?.combinedProfitSafe ? (
+                    <>
+                      <div className="flex items-baseline gap-2 flex-wrap">
+                        <span
+                          className={`text-headline-md font-semibold tabular-nums ${
+                            (profitSummary.month?.netOperatingProfit ?? 0) < 0 ? 'text-error' : 'text-primary-container'
+                          }`}
+                        >
+                          {formatMoney(profitSummary.month?.netOperatingProfit ?? 0, profitSummary.storeCurrency)}
+                        </span>
+                        <Badge
+                          variant={(profitSummary.month?.netOperatingProfit ?? 0) < 0 ? 'out-of-stock' : 'in-stock'}
+                          size="sm"
+                          className="tabular-nums"
+                        >
+                          {profitSummary.month?.netMarginPct ?? 0}%
+                        </Badge>
+                      </div>
+                      <p className="text-label-sm text-muted">
+                        This month • Gross Profit − Operating Expenses
+                      </p>
+                    </>
+                  ) : (
+                    <div className="space-y-1">
+                      <p className="text-body-sm font-semibold text-[#8a5200]">
+                        {profitSummary.month?.hasUnclassifiedSales && profitSummary.month?.hasMixedCurrencies
+                          ? 'Not combined (unclassified & mixed)'
+                          : profitSummary.month?.hasUnclassifiedSales
+                          ? 'Not combined (unclassified sales)'
+                          : 'Not combined (mixed currencies)'}
+                      </p>
+                      <p className="text-label-sm text-muted">
+                        Review separated figures in Reports.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </Card>
           )}
         </div>
       ) : null}

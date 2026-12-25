@@ -16,7 +16,8 @@ import {
   BarChart3,
   Truck,
   ClipboardList,
-  Users
+  Users,
+  Wallet
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useInventory } from '../../context/InventoryContext';
@@ -68,6 +69,12 @@ export const Sidebar = ({ isOpen, onClose }) => {
       items: [
         { name: 'Suppliers', path: '/suppliers', icon: Truck },
         { name: 'Purchases', path: '/purchases', icon: ClipboardList },
+      ],
+    },
+    {
+      section: 'Finance',
+      items: [
+        { name: 'Expenses', path: '/expenses', icon: Wallet },
       ],
     },
     {

@@ -7,7 +7,7 @@ process.env.JWT_EXPIRES_IN = '1h';
 process.env.COOKIE_NAME = 'stockroom_token';
 
 const app = require('../app');
-const { Sale, Counter, Product, Customer, StockTransaction } = require('../models');
+const { Sale, Counter, Product, Customer, StockTransaction, Settings } = require('../models');
 const saleController = require('../controllers/saleController');
 
 console.log('=== Running Phase 14 Sales & Billing (POS) Test Suite ===\n');
@@ -105,6 +105,7 @@ async function runSalesTests() {
   const origSaleCount = Sale.countDocuments;
   const origSaleAgg = Sale.aggregate;
   const origCustFindById = Customer.findById;
+  const origSettingsFindOne = Settings.findOne;
   const origTxInsertMany = StockTransaction.insertMany;
 
   try {
@@ -160,6 +161,10 @@ async function runSalesTests() {
     // -------------------------------------------------------------
     console.log('\n[Test Group 2: Request Validation & Immutability]');
     Object.defineProperty(mongoose.connection, 'readyState', { value: 1, configurable: true });
+    let currentMockStoreCurrency = 'INR';
+    Settings.findOne = () => ({
+      session: async () => ({ currency: currentMockStoreCurrency }),
+    });
 
     const emptyCartRes = createMockRes();
     await saleController.createSale({ body: { items: [], paymentMethod: 'CASH' } }, emptyCartRes, () => {});
@@ -491,6 +496,40 @@ async function runSalesTests() {
       missingCustRes.statusCode === 404 && missingCustRes.responseData.error === 'CustomerNotFound',
       'Checkout rejects missing customerId with 404 CustomerNotFound'
     );
+
+    // Phase 18.1: Immutable Sale currency snapshot from Settings inside checkout transaction
+    stockState.get(prodBId).quantity += 2;
+    currentMockStoreCurrency = 'USD';
+    const usdSaleRes = createMockRes();
+    await saleController.createSale(
+      {
+        user: { _id: userId },
+        body: {
+          items: [{ productId: prodBId, quantity: 1 }],
+          paymentMethod: 'CARD',
+          currency: 'INR', // spoof attempt MUST be ignored
+        },
+      },
+      usdSaleRes,
+      () => {}
+    );
+    assert(
+      usdSaleRes.statusCode === 201 && usdSaleRes.responseData.data.currency === 'USD',
+      'New sale captures immutable authoritative Settings.currency (USD) inside transaction & ignores spoofed client currency'
+    );
+
+    // Legacy sale without currency serializes honestly as null (UNSPECIFIED)
+    const legacySerialized = saleController.serializeSale({
+      _id: new mongoose.Types.ObjectId(),
+      invoiceNumber: 'INV-LEGACY-0001',
+      items: [],
+      subtotal: 500,
+      discount: 0,
+      total: 500,
+      paymentMethod: 'CASH',
+      saleDate: new Date('2026-12-24T00:00:00Z'),
+    });
+    assert(legacySerialized.currency === null, 'Legacy sale without currency serializes as null (never guessed)');
   } finally {
     Object.defineProperty(mongoose.connection, 'readyState', { value: origReadyState, configurable: true });
     mongoose.startSession = origStartSession;
@@ -504,6 +543,7 @@ async function runSalesTests() {
     Sale.countDocuments = origSaleCount;
     Sale.aggregate = origSaleAgg;
     Customer.findById = origCustFindById;
+    Settings.findOne = origSettingsFindOne;
     StockTransaction.insertMany = origTxInsertMany;
     server.close();
   }

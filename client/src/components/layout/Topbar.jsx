@@ -51,6 +51,8 @@ export const Topbar = ({ onToggleSidebar, onQuickAdd }) => {
         return 'Reports & Export';
       case '/customers':
         return 'Customers';
+      case '/expenses':
+        return 'Expenses';
       case '/suppliers':
         return 'Suppliers';
       case '/purchases':

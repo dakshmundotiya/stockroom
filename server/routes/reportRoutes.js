@@ -5,6 +5,7 @@ const {
   getInventoryReport,
   getStockMovementsReport,
   getCustomersReport,
+  getProfitReport,
   exportCsvReport,
 } = require('../controllers/reportController');
 const { requireAuth } = require('../middleware/authMiddleware');
@@ -19,6 +20,7 @@ router.get('/best-sellers', getBestSellersReport);
 router.get('/inventory', getInventoryReport);
 router.get('/stock-movements', getStockMovementsReport);
 router.get('/customers', getCustomersReport);
+router.get('/profit', getProfitReport);
 router.get('/export/:dataset', exportCsvReport);
 
 module.exports = router;

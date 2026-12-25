@@ -129,6 +129,16 @@ const saleSchema = new mongoose.Schema(
       default: 'COMPLETED',
       immutable: true,
     },
+    // Immutable checkout-time currency snapshot (undefined on legacy pre-hardening sales -> classified UNSPECIFIED)
+    currency: {
+      type: String,
+      enum: {
+        values: ['INR', 'USD'],
+        message: '"{VALUE}" is not a supported currency',
+      },
+      default: undefined,
+      immutable: true,
+    },
     customerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Customer',
@@ -203,6 +213,7 @@ saleSchema.index(
 );
 saleSchema.index({ saleDate: -1, createdAt: -1 });
 saleSchema.index({ paymentMethod: 1, saleDate: -1 });
+saleSchema.index({ currency: 1, saleDate: -1 });
 saleSchema.index({ 'items.productId': 1 });
 saleSchema.index(
   { customerId: 1, saleDate: -1 },

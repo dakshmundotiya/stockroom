@@ -1,6 +1,6 @@
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
-const { Settings, User } = require('../models');
+const { Settings, User, Sale } = require('../models');
 
 const DEFAULT_SETTINGS = {
   shopName: 'Stockroom Boutique',
@@ -137,6 +137,27 @@ const updateSettings = async (req, res, next) => {
     }
 
     if (!ensureDbConnected(res)) return;
+
+    // Guard against changing store currency while historical sales lack a currency snapshot
+    if (updates.currency !== undefined) {
+      const existingSettings = await Settings.findOne({ singletonKey: 'default' });
+      const currentCurrency = existingSettings?.currency || DEFAULT_SETTINGS.currency;
+
+      if (updates.currency !== currentCurrency) {
+        const unclassifiedCount = await Sale.countDocuments({
+          $or: [{ currency: { $exists: false } }, { currency: null }],
+        });
+
+        if (unclassifiedCount > 0) {
+          return res.status(409).json({
+            success: false,
+            error: 'UnclassifiedHistoricalSales',
+            unclassifiedSalesCount: unclassifiedCount,
+            message: `Cannot change store currency from ${currentCurrency} to ${updates.currency} while ${unclassifiedCount} historical ${unclassifiedCount === 1 ? 'sale has' : 'sales have'} no recorded currency snapshot. Please explicitly confirm and classify historical sales first.`,
+          });
+        }
+      }
+    }
 
     const updated = await Settings.findOneAndUpdate(
       { singletonKey: 'default' },

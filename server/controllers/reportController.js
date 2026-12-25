@@ -1,7 +1,9 @@
 const mongoose = require('mongoose');
-const { Product, Sale, Customer, StockTransaction, Settings } = require('../models');
+const { Product, Sale, Customer, Expense, StockTransaction, Settings } = require('../models');
 const { computeActiveInventorySummary } = require('./stockController');
 const { computeCategoryDistribution } = require('./dashboardController');
+const { buildExpenseFilter } = require('./expenseController');
+const { computeProfitReport } = require('../utils/profit');
 const { buildCsv, formatDateSlug } = require('../utils/csv');
 const { parseDateRange, formatOffsetForMongo } = require('../utils/dateRange');
 
@@ -17,7 +19,7 @@ const VALID_TRANSACTION_TYPES = [
   'SALE',
   'PURCHASE',
 ];
-const VALID_EXPORT_DATASETS = ['sales', 'products', 'inventory', 'transactions', 'customers'];
+const VALID_EXPORT_DATASETS = ['sales', 'products', 'inventory', 'transactions', 'customers', 'expenses', 'profit-summary'];
 const DEFAULT_LOW_STOCK_THRESHOLD = 5;
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -955,6 +957,133 @@ const exportCsvReport = async (req, res, next) => {
         lastPurchaseDate: c.lastPurchaseDate || '',
         snapshotName: c.snapshotName || '',
       }));
+    } else if (dataset === 'expenses') {
+      const built = buildExpenseFilter(req.query);
+      if (built.error) {
+        return res.status(400).json({
+          success: false,
+          error: built.errorType || 'ValidationError',
+          message: built.error,
+        });
+      }
+      const total = await Expense.countDocuments(built.filter);
+      if (!checkRowLimit(total)) return;
+
+      const docs = await Expense.find(built.filter)
+        .sort({ expenseDate: -1, createdAt: -1 })
+        .populate('createdBy', 'username email')
+        .populate('updatedBy', 'username email');
+
+      columns = [
+        { header: 'Title', key: 'title' },
+        { header: 'Category', key: 'category' },
+        { header: 'Expense Date (ISO)', key: 'expenseDate' },
+        { header: 'Currency', key: 'currency' },
+        { header: 'Amount', key: 'amount' },
+        { header: 'Payment Method', key: 'paymentMethod' },
+        { header: 'Reference Number', key: 'referenceNumber' },
+        { header: 'Description', key: 'description' },
+        { header: 'Notes', key: 'notes' },
+        { header: 'Archived', key: 'isArchived' },
+        { header: 'Edit Count', key: 'editCount' },
+        { header: 'Recorded By', key: 'createdBy' },
+      ];
+      rows = docs.map((exp) => ({
+        title: exp.title,
+        category: exp.category,
+        expenseDate: exp.expenseDate,
+        currency: exp.currency || 'INR',
+        amount: roundMoney(exp.amount),
+        paymentMethod: exp.paymentMethod,
+        referenceNumber: exp.referenceNumber || '',
+        description: exp.description || '',
+        notes: exp.notes || '',
+        isArchived: exp.isArchived ? 'Yes' : 'No',
+        editCount: Array.isArray(exp.editHistory) ? exp.editHistory.length : 0,
+        createdBy: exp.createdBy?.username || exp.createdBy?.email || '',
+      }));
+    } else if (dataset === 'profit-summary') {
+      const groupBy = String(req.query.groupBy || 'month').trim().toLowerCase();
+      if (!VALID_GROUPS.includes(groupBy)) {
+        return res.status(400).json({
+          success: false,
+          error: 'ValidationError',
+          message: `groupBy must be one of: ${VALID_GROUPS.join(', ')}.`,
+        });
+      }
+
+      const profit = await computeProfitReport({ range, groupBy });
+      if (!checkRowLimit(profit.timeSeries.length)) return;
+
+      // Never export a misleading combined profit number when currencies are mixed or sales are unclassified
+      if (!profit.combinedProfitSafe) {
+        const reasonToken =
+          profit.hasUnclassifiedSales && profit.hasMixedCurrencies
+            ? 'UNSPECIFIED_AND_MIXED_CURRENCIES_NOT_COMBINED'
+            : profit.hasUnclassifiedSales
+            ? 'UNSPECIFIED_SALES_NOT_COMBINED'
+            : 'MIXED_CURRENCIES_NOT_COMBINED';
+
+        columns = [
+          { header: 'Period', key: 'period' },
+          { header: 'Active Store Currency', key: 'salesCurrency' },
+          { header: 'Classified Sales Count', key: 'salesCount' },
+          { header: 'Classified Revenue', key: 'revenue' },
+          { header: 'Classified COGS', key: 'cogs' },
+          { header: 'Classified Gross Profit', key: 'grossProfit' },
+          { header: 'Sales By Currency', key: 'salesByCurrency' },
+          { header: 'Unclassified Sales Count', key: 'unclassifiedSalesCount' },
+          { header: 'Unclassified Sales Revenue', key: 'unclassifiedRevenue' },
+          { header: 'Expenses By Currency', key: 'expensesByCurrency' },
+          { header: 'Net Operating Profit (before tax)', key: 'netOperatingProfit' },
+        ];
+        rows = profit.timeSeries.map((p) => ({
+          period: p.period,
+          salesCurrency: profit.salesCurrencyBasis,
+          salesCount: p.salesCount,
+          revenue: roundMoney(p.revenue),
+          cogs: roundMoney(p.cogs),
+          grossProfit: roundMoney(p.grossProfit),
+          salesByCurrency: Object.entries(p.salesByCurrency || {})
+            .map(([code, g]) => `${code} ${roundMoney(g.revenue)}`)
+            .join(' | ') || '0',
+          unclassifiedSalesCount: p.unclassifiedSalesCount || 0,
+          unclassifiedRevenue: roundMoney(p.unclassifiedRevenue || 0),
+          expensesByCurrency: Object.entries(p.expensesByCurrency || {})
+            .map(([code, amt]) => `${code} ${roundMoney(amt)}`)
+            .join(' | ') || '0',
+          netOperatingProfit: reasonToken,
+        }));
+      } else {
+        columns = [
+          { header: 'Period', key: 'period' },
+          { header: 'Currency', key: 'currency' },
+          { header: 'Sales Count', key: 'salesCount' },
+          { header: 'Subtotal', key: 'subtotal' },
+          { header: 'Discounts', key: 'discounts' },
+          { header: 'Revenue (Net of Discounts)', key: 'revenue' },
+          { header: 'COGS (Historical Snapshot)', key: 'cogs' },
+          { header: 'Gross Profit', key: 'grossProfit' },
+          { header: 'Gross Margin %', key: 'grossMarginPct' },
+          { header: 'Operating Expenses', key: 'operatingExpenses' },
+          { header: 'Net Operating Profit (before tax)', key: 'netOperatingProfit' },
+          { header: 'Net Profit Margin %', key: 'netMarginPct' },
+        ];
+        rows = profit.timeSeries.map((p) => ({
+          period: p.period,
+          currency: profit.salesCurrencyBasis,
+          salesCount: p.salesCount,
+          subtotal: roundMoney(p.subtotal),
+          discounts: roundMoney(p.discounts),
+          revenue: roundMoney(p.revenue),
+          cogs: roundMoney(p.cogs),
+          grossProfit: roundMoney(p.grossProfit),
+          grossMarginPct: p.grossMarginPct,
+          operatingExpenses: roundMoney(p.operatingExpenses || 0),
+          netOperatingProfit: roundMoney(p.netOperatingProfit || 0),
+          netMarginPct: p.netMarginPct,
+        }));
+      }
     }
 
     const csv = buildCsv(columns, rows);
@@ -1161,12 +1290,50 @@ const getCustomersReport = async (req, res, next) => {
   }
 };
 
+/**
+ * GET /api/reports/profit
+ * Operational profit & operating expenses report (before tax).
+ * Never sums INR and USD; uses immutable Sale item COGS snapshots.
+ */
+const getProfitReport = async (req, res, next) => {
+  try {
+    const range = parseDateRange(req.query);
+    if (range.error) {
+      return res.status(400).json({
+        success: false,
+        error: range.errorType,
+        message: range.error,
+      });
+    }
+
+    const groupBy = String(req.query.groupBy || 'month').trim().toLowerCase();
+    if (!VALID_GROUPS.includes(groupBy)) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: `groupBy must be one of: ${VALID_GROUPS.join(', ')}.`,
+      });
+    }
+
+    if (!ensureDbConnected(res)) return;
+
+    const data = await computeProfitReport({ range, groupBy });
+    return res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 module.exports = {
   getSalesReport,
   getBestSellersReport,
   getInventoryReport,
   getStockMovementsReport,
   getCustomersReport,
+  getProfitReport,
   exportCsvReport,
   parseDateRange,
   formatOffsetForMongo,

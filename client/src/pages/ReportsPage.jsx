@@ -13,6 +13,8 @@ import {
   Search,
   X,
   Users,
+  Wallet,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -33,7 +35,9 @@ import { CardSkeleton, TableRowSkeleton } from '../components/common/Skeleton';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/common/Table';
 import { useToast } from '../context/ToastContext';
 import { useInventory } from '../context/InventoryContext';
+import { formatCurrency as formatMoney } from '../utils/currency';
 import reportService from '../services/reportService';
+import expenseService, { EXPENSE_PAYMENT_LABELS } from '../services/expenseService';
 import categoryService from '../services/categoryService';
 import { PAYMENT_METHOD_LABELS } from '../services/saleService';
 
@@ -41,6 +45,7 @@ const TABS = [
   { id: 'sales', label: 'Sales', icon: TrendingUp },
   { id: 'best-sellers', label: 'Best Sellers', icon: Award },
   { id: 'customers', label: 'Customers', icon: Users },
+  { id: 'profit', label: 'Profit & Expenses', icon: Wallet },
   { id: 'inventory', label: 'Inventory', icon: Package },
   { id: 'movements', label: 'Stock Movements', icon: ArrowLeftRight },
 ];
@@ -201,6 +206,13 @@ export const ReportsPage = () => {
   const [custPagination, setCustPagination] = useState({ total: 0, page: 1, limit: 20, totalPages: 1, hasNextPage: false, hasPrevPage: false });
   const custDebounceRef = useRef(null);
 
+  // Tab 6: Profit & Expenses
+  const [profitGroupBy, setProfitGroupBy] = useState('month');
+  const [profitReport, setProfitReport] = useState(null);
+  const [profitExpenses, setProfitExpenses] = useState([]);
+  const [profitExpPage, setProfitExpPage] = useState(1);
+  const [profitExpPagination, setProfitExpPagination] = useState({ total: 0, page: 1, limit: 15, totalPages: 1, hasNextPage: false, hasPrevPage: false });
+
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
 
@@ -248,6 +260,7 @@ export const ReportsPage = () => {
     }
     setMovPage(1);
     setCustPage(1);
+    setProfitExpPage(1);
   };
 
   const loadActiveTab = useCallback(async () => {
@@ -306,6 +319,14 @@ export const ReportsPage = () => {
         });
         setCustReport(res?.data || null);
         if (res?.data?.pagination) setCustPagination(res.data.pagination);
+      } else if (activeTab === 'profit') {
+        const [pRes, eRes] = await Promise.all([
+          reportService.getProfitReport({ startDate, endDate, groupBy: profitGroupBy }),
+          expenseService.getExpenses({ startDate, endDate, page: profitExpPage, limit: 15 }),
+        ]);
+        setProfitReport(pRes?.data || null);
+        setProfitExpenses(Array.isArray(eRes?.data) ? eRes.data : []);
+        if (eRes?.pagination) setProfitExpPagination(eRes.pagination);
       }
     } catch (err) {
       const msg = err.response?.data?.message || err.message || 'Failed to load report data.';
@@ -333,6 +354,8 @@ export const ReportsPage = () => {
     custSort,
     custSearch,
     custPage,
+    profitGroupBy,
+    profitExpPage,
     addToast,
   ]);
 
@@ -342,7 +365,7 @@ export const ReportsPage = () => {
 
   const handleExport = async (dataset) => {
     if (exportingDataset) return;
-    if ((dataset === 'sales' || dataset === 'transactions' || dataset === 'customers') && dateRangeInvalid) {
+    if ((dataset === 'sales' || dataset === 'transactions' || dataset === 'customers' || dataset === 'expenses' || dataset === 'profit-summary') && dateRangeInvalid) {
       addToast({ type: 'error', title: 'Invalid Date Range', message: 'Start date cannot be later than end date.' });
       return;
     }
@@ -374,6 +397,10 @@ export const ReportsPage = () => {
           sort: custSort,
           search: custSearch,
         };
+      } else if (dataset === 'expenses') {
+        params = { startDate, endDate };
+      } else if (dataset === 'profit-summary') {
+        params = { startDate, endDate, groupBy: profitGroupBy };
       }
 
       const filename = await reportService.downloadCsv(dataset, params);
@@ -1287,6 +1314,331 @@ export const ReportsPage = () => {
                     </div>
                   </Card>
                 </>
+              )}
+            </>
+          ) : null}
+        </div>
+      )}
+
+      {/* TAB 6: PROFIT & EXPENSES */}
+      {activeTab === 'profit' && (
+        <div className="space-y-4">
+          <Card className="p-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="w-full sm:w-44 shrink-0">
+                <Select
+                  value={profitGroupBy}
+                  onChange={(e) => setProfitGroupBy(e.target.value)}
+                  options={GROUP_OPTIONS}
+                  aria-label="Group profit trend"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  iconLeft={Download}
+                  isLoading={exportingDataset === 'expenses'}
+                  disabled={Boolean(exportingDataset) || dateRangeInvalid}
+                  onClick={() => handleExport('expenses')}
+                >
+                  Export Expenses CSV
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  iconLeft={Download}
+                  isLoading={exportingDataset === 'profit-summary'}
+                  disabled={Boolean(exportingDataset) || dateRangeInvalid}
+                  onClick={() => handleExport('profit-summary')}
+                >
+                  Export Profit CSV
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          {isLoading ? (
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
+              {Array.from({ length: 5 }).map((_, i) => <CardSkeleton key={i} />)}
+            </div>
+          ) : profitReport ? (
+            <>
+              <div className="p-3 rounded-lg bg-surface-canvas border border-border-default text-label-sm text-on-surface-variant">
+                {profitReport.disclaimer}
+              </div>
+
+              {(profitReport.hasMixedCurrencies || profitReport.hasUnclassifiedSales) && (
+                <div className="p-3 rounded-lg bg-[#fdf4e7] border border-[#f9e2b8] flex items-start gap-2 text-[#8a5200] text-body-sm">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    {profitReport.hasUnclassifiedSales && profitReport.unclassifiedSales && (
+                      <p>
+                        <strong>{profitReport.unclassifiedSales.salesCount} unclassified historical {profitReport.unclassifiedSales.salesCount === 1 ? 'sale' : 'sales'}</strong>{' '}
+                        (Revenue: <strong className="tabular-nums">{formatNumber(profitReport.unclassifiedSales.revenue)}</strong>, COGS:{' '}
+                        <strong className="tabular-nums">{formatNumber(profitReport.unclassifiedSales.cogs)}</strong>, Gross Profit:{' '}
+                        <strong className="tabular-nums">{formatNumber(profitReport.unclassifiedSales.grossProfit)}</strong> — no recorded currency snapshot). Exposed separately and excluded from {profitReport.salesCurrencyBasis} totals.
+                      </p>
+                    )}
+                    {profitReport.hasMixedCurrencies && (
+                      <p>
+                        Mixed currencies detected ({profitReport.mixedCurrencies.join(', ')}). Sales and expenses are shown separated by currency — no combined Net Operating Profit (before tax) is calculated across INR and USD.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 5-Card P&L Summary Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
+                <Card className="p-4">
+                  <span className="text-label-sm uppercase tracking-wider text-muted font-medium">Revenue</span>
+                  <p className="text-headline-sm font-semibold text-on-surface tabular-nums mt-1.5">
+                    {formatMoney(profitReport.summary.revenue, profitReport.salesCurrencyBasis)}
+                  </p>
+                  <p className="text-label-sm text-muted tabular-nums mt-0.5">
+                    Discounts: {formatMoney(profitReport.summary.discounts, profitReport.salesCurrencyBasis)}
+                  </p>
+                </Card>
+
+                <Card className="p-4">
+                  <span className="text-label-sm uppercase tracking-wider text-muted font-medium">COGS (Snapshot)</span>
+                  <p className="text-headline-sm font-semibold text-on-surface tabular-nums mt-1.5">
+                    {formatMoney(profitReport.summary.cogs, profitReport.salesCurrencyBasis)}
+                  </p>
+                  <p className="text-label-sm text-muted mt-0.5">Frozen sale item cost</p>
+                </Card>
+
+                <Card className="p-4">
+                  <span className="text-label-sm uppercase tracking-wider text-muted font-medium">Gross Profit</span>
+                  <p className={`text-headline-sm font-semibold tabular-nums mt-1.5 ${profitReport.summary.grossProfit < 0 ? 'text-error' : 'text-primary-container'}`}>
+                    {formatMoney(profitReport.summary.grossProfit, profitReport.salesCurrencyBasis)}
+                  </p>
+                  <p className="text-label-sm text-muted tabular-nums mt-0.5">
+                    {profitReport.summary.grossMarginPct}% margin
+                  </p>
+                </Card>
+
+                <Card className="p-4">
+                  <span className="text-label-sm uppercase tracking-wider text-muted font-medium">Operating Expenses</span>
+                  {profitReport.hasMixedCurrencies ? (
+                    <div className="mt-1.5 space-y-0.5">
+                      {profitReport.expensesByCurrency.map((g) => (
+                        <p key={g.currency} className="text-body-sm font-semibold text-on-surface tabular-nums">
+                          {formatMoney(g.total, g.currency)} ({g.currency})
+                        </p>
+                      ))}
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-headline-sm font-semibold text-on-surface tabular-nums mt-1.5">
+                        {formatMoney(profitReport.summary.operatingExpenses ?? 0, profitReport.salesCurrencyBasis)}
+                      </p>
+                      <p className="text-label-sm text-muted tabular-nums mt-0.5">
+                        {profitReport.summary.expenseCount} {profitReport.summary.expenseCount === 1 ? 'entry' : 'entries'}
+                      </p>
+                    </>
+                  )}
+                </Card>
+
+                <Card className="p-4 col-span-2 lg:col-span-1">
+                  <span className="text-label-sm uppercase tracking-wider text-muted font-medium">
+                    Net Operating Profit (before tax)
+                  </span>
+                  {profitReport.combinedProfitSafe ? (
+                    <>
+                      <p className={`text-headline-sm font-semibold tabular-nums mt-1.5 ${profitReport.summary.netOperatingProfit < 0 ? 'text-error' : 'text-primary-container'}`}>
+                        {formatMoney(profitReport.summary.netOperatingProfit, profitReport.salesCurrencyBasis)}
+                      </p>
+                      <p className="text-label-sm text-muted tabular-nums mt-0.5">
+                        {profitReport.summary.netMarginPct}% net margin
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-body-sm font-semibold text-[#8a5200] mt-1.5">
+                      {profitReport.hasUnclassifiedSales && profitReport.hasMixedCurrencies
+                        ? 'Not combined (unclassified & mixed)'
+                        : profitReport.hasUnclassifiedSales
+                        ? 'Not combined (unclassified sales)'
+                        : 'Not combined (mixed currencies)'}
+                    </p>
+                  )}
+                </Card>
+              </div>
+
+              {/* Trend Chart */}
+              {profitReport.timeSeries.length > 0 && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Profit & Expense Trend ({profitReport.salesCurrencyBasis})</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="h-64 w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={profitReport.timeSeries} margin={{ top: 8, right: 12, left: 0, bottom: 8 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e9e9e7" vertical={false} />
+                          <XAxis dataKey="period" tick={{ fill: '#64748b', fontSize: 11 }} tickLine={false} axisLine={{ stroke: '#e9e9e7' }} />
+                          <YAxis tick={{ fill: '#64748b', fontSize: 11 }} tickLine={false} axisLine={false} />
+                          <Tooltip
+                            formatter={(val) =>
+                              val === null || val === undefined
+                                ? 'Mixed currencies'
+                                : formatMoney(val, profitReport.salesCurrencyBasis)
+                            }
+                          />
+                          <Bar dataKey="grossProfit" name="Gross Profit" fill="#24583e" radius={[4, 4, 0, 0]} maxBarSize={28} />
+                          {profitReport.combinedProfitSafe && (
+                            <>
+                              <Bar dataKey="operatingExpenses" name="Operating Expenses" fill="#c27803" radius={[4, 4, 0, 0]} maxBarSize={28} />
+                              <Bar dataKey="netOperatingProfit" name="Net Operating Profit (before tax)" fill="#064028" radius={[4, 4, 0, 0]} maxBarSize={28} />
+                            </>
+                          )}
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Sales Breakdown by Currency (when unclassified or mixed sales exist) */}
+              {(profitReport.hasUnclassifiedSales || profitReport.hasMixedCurrencies) && (profitReport.salesByCurrency?.length > 0) && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Sales by Currency Snapshot</CardTitle>
+                    <span className="text-label-sm text-muted">Legacy sales without snapshot are labeled UNSPECIFIED</span>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <Table>
+                      <TableHeader>
+                        <TableRow density="compact">
+                          <TableHead className="px-3">Currency</TableHead>
+                          <TableHead align="right" className="px-2">Sales</TableHead>
+                          <TableHead align="right" className="px-2.5">Revenue</TableHead>
+                          <TableHead align="right" className="px-2.5">COGS</TableHead>
+                          <TableHead align="right" className="px-3">Gross Profit</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {profitReport.salesByCurrency.map((g) => (
+                          <TableRow key={g.currency}>
+                            <TableCell className="px-3">
+                              <Badge variant={g.currency === 'UNSPECIFIED' ? 'low-stock' : 'neutral'} size="sm">
+                                {g.currency}
+                              </Badge>
+                            </TableCell>
+                            <TableCell align="right" tabular className="px-2 text-on-surface-variant">{g.salesCount}</TableCell>
+                            <TableCell align="right" tabular className="px-2.5 font-medium text-on-surface">
+                              {g.currency === 'UNSPECIFIED' ? formatNumber(g.revenue) : formatMoney(g.revenue, g.currency)}
+                            </TableCell>
+                            <TableCell align="right" tabular className="px-2.5 text-on-surface-variant">
+                              {g.currency === 'UNSPECIFIED' ? formatNumber(g.cogs) : formatMoney(g.cogs, g.currency)}
+                            </TableCell>
+                            <TableCell align="right" tabular className="px-3 font-semibold text-on-surface">
+                              {g.currency === 'UNSPECIFIED' ? formatNumber(g.grossProfit) : formatMoney(g.grossProfit, g.currency)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Expense Breakdown by Currency & Category */}
+              <div className="space-y-3">
+                {profitReport.expensesByCurrency.length === 0 ? (
+                  <Card className="p-4 text-body-sm text-muted">
+                    No active operating expenses recorded in the selected date range.
+                  </Card>
+                ) : (
+                  profitReport.expensesByCurrency.map((group) => (
+                    <Card key={group.currency}>
+                      <CardHeader>
+                        <CardTitle>
+                          Expense Category Breakdown ({group.currency})
+                        </CardTitle>
+                        <span className="text-body-sm font-semibold text-on-surface tabular-nums">
+                          {formatMoney(group.total, group.currency)}
+                        </span>
+                      </CardHeader>
+                      <CardContent className="p-0">
+                        <Table>
+                          <TableHeader>
+                            <TableRow density="compact">
+                              <TableHead className="px-3">Category</TableHead>
+                              <TableHead align="right" className="px-2">Entries</TableHead>
+                              <TableHead align="right" className="px-2.5">Total</TableHead>
+                              <TableHead align="right" className="px-3">Share</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {group.categories.map((cat) => (
+                              <TableRow key={`${group.currency}-${cat.category}`}>
+                                <TableCell className="px-3 font-medium text-on-surface">{cat.category}</TableCell>
+                                <TableCell align="right" tabular className="px-2 text-on-surface-variant">{cat.count}</TableCell>
+                                <TableCell align="right" tabular className="px-2.5 font-semibold text-on-surface">
+                                  {formatMoney(cat.total, group.currency)}
+                                </TableCell>
+                                <TableCell align="right" tabular className="px-3 text-muted">{cat.sharePct}%</TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </CardContent>
+                    </Card>
+                  ))
+                )}
+              </div>
+
+              {/* Expense Transaction History Table */}
+              {profitExpenses.length > 0 && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Expense Transaction History ({profitExpPagination.total})</CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <Table>
+                      <TableHeader>
+                        <TableRow density="compact">
+                          <TableHead className="px-3">Title</TableHead>
+                          <TableHead className="px-2.5">Category</TableHead>
+                          <TableHead className="px-2.5">Date</TableHead>
+                          <TableHead className="px-2.5">Payment</TableHead>
+                          <TableHead align="right" className="px-3">Amount</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {profitExpenses.map((exp) => (
+                          <TableRow key={exp.id}>
+                            <TableCell className="px-3 font-medium text-on-surface">{exp.title}</TableCell>
+                            <TableCell className="px-2.5"><Badge variant="neutral" size="sm">{exp.category}</Badge></TableCell>
+                            <TableCell className="px-2.5 text-body-sm text-on-surface-variant tabular-nums whitespace-nowrap">
+                              {formatDateTime(exp.expenseDate)}
+                            </TableCell>
+                            <TableCell className="px-2.5 text-body-sm text-on-surface-variant whitespace-nowrap">
+                              {EXPENSE_PAYMENT_LABELS[exp.paymentMethod] || exp.paymentMethod}
+                            </TableCell>
+                            <TableCell align="right" tabular className="px-3 font-semibold text-on-surface whitespace-nowrap">
+                              {formatMoney(exp.amount, exp.currency || 'INR')}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                    {profitExpPagination.totalPages > 1 && (
+                      <div className="p-3 border-t border-border-default flex items-center justify-between gap-3">
+                        <span className="text-label-sm text-muted tabular-nums">
+                          Page {profitExpPagination.page} of {profitExpPagination.totalPages}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <Button size="sm" variant="outline" iconLeft={ChevronLeft} disabled={!profitExpPagination.hasPrevPage || isLoading} onClick={() => setProfitExpPage((p) => Math.max(1, p - 1))}>Prev</Button>
+                          <Button size="sm" variant="outline" iconRight={ChevronRight} disabled={!profitExpPagination.hasNextPage || isLoading} onClick={() => setProfitExpPage((p) => p + 1)}>Next</Button>
+                        </div>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
               )}
             </>
           ) : null}

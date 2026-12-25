@@ -54,6 +54,13 @@ export const reportService = {
     return response.data;
   },
 
+  async getProfitReport(params = {}) {
+    const response = await api.get('/reports/profit', {
+      params: cleanParams({ ...params, tzOffset: getBrowserTzOffset() }),
+    });
+    return response.data;
+  },
+
   /**
    * Download filtered CSV via authenticated Axios Blob request (keeps JWT cookie HTTP-only).
    */

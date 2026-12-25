@@ -8,7 +8,7 @@ process.env.JWT_EXPIRES_IN = '1h';
 process.env.COOKIE_NAME = 'stockroom_token';
 
 const app = require('../app');
-const { Settings, User, Product, Category } = require('../models');
+const { Settings, User, Product, Category, Sale } = require('../models');
 const settingsController = require('../controllers/settingsController');
 const productController = require('../controllers/productController');
 
@@ -89,6 +89,7 @@ async function runIntegrationTests() {
   const origProdCount = Product.countDocuments;
   const origProdUpdate = Product.findByIdAndUpdate;
   const origCatFindOne = Category.findOne;
+  const origSaleCount = Sale.countDocuments;
 
   try {
     // -------------------------------------------------------------
@@ -153,6 +154,32 @@ async function runIntegrationTests() {
         savedSettingsPayload.defaultLowStockThreshold === 8 &&
         saveRes.responseData.data.defaultProductView === 'grid',
       'PUT /api/settings persists validated store preferences'
+    );
+
+    // Guard against changing Settings.currency while unclassified historical sales exist
+    Settings.findOne = async () => ({ currency: 'INR', shopName: 'Heritage Decor' });
+    Sale.countDocuments = async () => 4;
+    const blockedSwitchRes = createMockRes();
+    await settingsController.updateSettings({ body: { currency: 'USD' } }, blockedSwitchRes, () => {});
+    assert(
+      blockedSwitchRes.statusCode === 409 &&
+        blockedSwitchRes.responseData.error === 'UnclassifiedHistoricalSales' &&
+        blockedSwitchRes.responseData.unclassifiedSalesCount === 4,
+      'Changing Settings.currency INR -> USD blocked with 409 while 4 unclassified historical sales exist'
+    );
+
+    // Updating non-currency fields still works even with unclassified historical sales
+    const shopOnlyRes = createMockRes();
+    await settingsController.updateSettings({ body: { shopName: 'Heritage Gifts' } }, shopOnlyRes, () => {});
+    assert(shopOnlyRes.statusCode === 200, 'Updating shopName succeeds even with unclassified historical sales');
+
+    // Changing currency succeeds once all historical sales have recorded currency snapshots
+    Sale.countDocuments = async () => 0;
+    const allowedSwitchRes = createMockRes();
+    await settingsController.updateSettings({ body: { currency: 'USD' } }, allowedSwitchRes, () => {});
+    assert(
+      allowedSwitchRes.statusCode === 200 && allowedSwitchRes.responseData.data.currency === 'USD',
+      'Changing Settings.currency INR -> USD succeeds when zero unclassified historical sales exist'
     );
 
     // -------------------------------------------------------------
@@ -468,6 +495,7 @@ async function runIntegrationTests() {
     Product.countDocuments = origProdCount;
     Product.findByIdAndUpdate = origProdUpdate;
     Category.findOne = origCatFindOne;
+    Sale.countDocuments = origSaleCount;
     server.close();
   }
 

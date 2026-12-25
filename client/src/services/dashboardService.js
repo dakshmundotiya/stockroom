@@ -11,7 +11,9 @@ export const dashboardService = {
   },
 
   async getOverview() {
-    const response = await api.get('/dashboard/overview');
+    const response = await api.get('/dashboard/overview', {
+      params: { tzOffset: new Date().getTimezoneOffset() },
+    });
     return response.data;
   },
 };
