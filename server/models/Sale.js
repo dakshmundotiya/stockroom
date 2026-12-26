@@ -56,6 +56,30 @@ const saleItemSchema = new mongoose.Schema(
       required: [true, 'Line cost is required'],
       min: [0, 'Line cost cannot be negative'],
     },
+    // Immutable per-item GST snapshot (undefined on legacy pre-Phase-19 sales)
+    hsnSacCode: { type: String, trim: true, default: undefined, maxlength: 8 },
+    taxClassification: {
+      type: String,
+      enum: ['NON_GST', 'TAXABLE', 'NIL_RATED', 'EXEMPT'],
+      default: undefined,
+    },
+    gstApplicable: { type: Boolean, default: undefined },
+    gstRate: { type: Number, default: undefined, min: 0, max: 28 },
+    taxPricingMode: {
+      type: String,
+      enum: ['EXCLUSIVE', 'INCLUSIVE', null],
+      default: undefined,
+    },
+    discountAllocated: { type: Number, default: undefined, min: 0 },
+    taxableValue: { type: Number, default: undefined, min: 0 },
+    cgstRate: { type: Number, default: undefined, min: 0, max: 28 },
+    cgstAmount: { type: Number, default: undefined, min: 0 },
+    sgstRate: { type: Number, default: undefined, min: 0, max: 28 },
+    sgstAmount: { type: Number, default: undefined, min: 0 },
+    igstRate: { type: Number, default: undefined, min: 0, max: 28 },
+    igstAmount: { type: Number, default: undefined, min: 0 },
+    totalTax: { type: Number, default: undefined, min: 0 },
+    linePayable: { type: Number, default: undefined, min: 0 },
   },
   { _id: false }
 );
@@ -108,6 +132,33 @@ const saleSchema = new mongoose.Schema(
       type: Number,
       required: [true, 'Final total is required'],
       min: [0, 'Final total cannot be negative'],
+    },
+    // Immutable invoice-level GST snapshot (undefined on legacy pre-Phase-19 sales -> NEVER inferred)
+    taxSnapshot: {
+      type: new mongoose.Schema(
+        {
+          gstApplied: { type: Boolean, required: true },
+          registrationType: { type: String, enum: ['NONE', 'REGULAR', 'COMPOSITION'], default: 'NONE' },
+          businessLegalName: { type: String, trim: true, default: '' },
+          businessGstin: { type: String, trim: true, default: '' },
+          businessStateCode: { type: String, trim: true, default: '' },
+          businessStateName: { type: String, trim: true, default: '' },
+          placeOfSupplyStateCode: { type: String, trim: true, default: '' },
+          placeOfSupplyStateName: { type: String, trim: true, default: '' },
+          supplyType: { type: String, enum: ['INTRA_STATE', 'INTER_STATE', 'NOT_APPLICABLE'], default: 'NOT_APPLICABLE' },
+          customerGstin: { type: String, trim: true, default: '' },
+          customerStateCode: { type: String, trim: true, default: '' },
+          totalTaxableValue: { type: Number, default: 0, min: 0 },
+          totalCgst: { type: Number, default: 0, min: 0 },
+          totalSgst: { type: Number, default: 0, min: 0 },
+          totalIgst: { type: Number, default: 0, min: 0 },
+          totalTax: { type: Number, default: 0, min: 0 },
+          grandTotal: { type: Number, default: 0, min: 0 },
+        },
+        { _id: false }
+      ),
+      default: undefined,
+      immutable: true,
     },
     paymentMethod: {
       type: String,
@@ -169,6 +220,19 @@ const saleSchema = new mongoose.Schema(
         default: '',
         maxlength: [300, 'Customer address snapshot cannot exceed 300 characters'],
       },
+      gstin: {
+        type: String,
+        trim: true,
+        uppercase: true,
+        default: '',
+        maxlength: [15, 'Customer GSTIN snapshot cannot exceed 15 characters'],
+      },
+      stateCode: {
+        type: String,
+        trim: true,
+        default: '',
+        maxlength: [2, 'Customer state code snapshot cannot exceed 2 characters'],
+      },
     },
     customerName: {
       type: String,
@@ -214,6 +278,7 @@ saleSchema.index(
 saleSchema.index({ saleDate: -1, createdAt: -1 });
 saleSchema.index({ paymentMethod: 1, saleDate: -1 });
 saleSchema.index({ currency: 1, saleDate: -1 });
+saleSchema.index({ 'taxSnapshot.gstApplied': 1, saleDate: -1 });
 saleSchema.index({ 'items.productId': 1 });
 saleSchema.index(
   { customerId: 1, saleDate: -1 },

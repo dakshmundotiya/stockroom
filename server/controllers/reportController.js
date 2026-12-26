@@ -19,7 +19,7 @@ const VALID_TRANSACTION_TYPES = [
   'SALE',
   'PURCHASE',
 ];
-const VALID_EXPORT_DATASETS = ['sales', 'products', 'inventory', 'transactions', 'customers', 'expenses', 'profit-summary'];
+const VALID_EXPORT_DATASETS = ['sales', 'products', 'inventory', 'transactions', 'customers', 'expenses', 'profit-summary', 'gst-invoices', 'gst-hsn'];
 const DEFAULT_LOW_STOCK_THRESHOLD = 5;
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -1084,6 +1084,73 @@ const exportCsvReport = async (req, res, next) => {
           netMarginPct: p.netMarginPct,
         }));
       }
+    } else if (dataset === 'gst-invoices') {
+      const gstFilter = { status: 'COMPLETED', 'taxSnapshot.gstApplied': true };
+      if (range?.dateFilter) gstFilter.saleDate = range.dateFilter;
+      const total = await Sale.countDocuments(gstFilter);
+      if (!checkRowLimit(total)) return;
+
+      const docs = await Sale.find(gstFilter).sort({ saleDate: -1, createdAt: -1 });
+      columns = [
+        { header: 'Invoice Number', key: 'invoiceNumber' },
+        { header: 'Date (ISO)', key: 'saleDate' },
+        { header: 'Currency', key: 'currency' },
+        { header: 'Customer Name', key: 'customerName' },
+        { header: 'Customer GSTIN', key: 'customerGstin' },
+        { header: 'Place of Supply Code', key: 'posCode' },
+        { header: 'Place of Supply State', key: 'posName' },
+        { header: 'Supply Type', key: 'supplyType' },
+        { header: 'Taxable Value', key: 'totalTaxableValue' },
+        { header: 'CGST', key: 'totalCgst' },
+        { header: 'SGST', key: 'totalSgst' },
+        { header: 'IGST', key: 'totalIgst' },
+        { header: 'Total Tax', key: 'totalTax' },
+        { header: 'Grand Total', key: 'grandTotal' },
+      ];
+      rows = docs.map((s) => ({
+        invoiceNumber: s.invoiceNumber,
+        saleDate: s.saleDate || s.createdAt,
+        currency: s.currency || 'UNSPECIFIED',
+        customerName: s.customerSnapshot?.name || s.customerName || 'Walk-in Customer',
+        customerGstin: s.taxSnapshot?.customerGstin || '',
+        posCode: s.taxSnapshot?.placeOfSupplyStateCode || '',
+        posName: s.taxSnapshot?.placeOfSupplyStateName || '',
+        supplyType: s.taxSnapshot?.supplyType || '',
+        totalTaxableValue: roundMoney(s.taxSnapshot?.totalTaxableValue || 0),
+        totalCgst: roundMoney(s.taxSnapshot?.totalCgst || 0),
+        totalSgst: roundMoney(s.taxSnapshot?.totalSgst || 0),
+        totalIgst: roundMoney(s.taxSnapshot?.totalIgst || 0),
+        totalTax: roundMoney(s.taxSnapshot?.totalTax || 0),
+        grandTotal: roundMoney(s.taxSnapshot?.grandTotal ?? s.total),
+      }));
+    } else if (dataset === 'gst-hsn') {
+      const hsnData = await buildGstReportData({ range });
+      if (!checkRowLimit(hsnData.hsnSummary.length)) return;
+
+      columns = [
+        { header: 'Currency', key: 'currency' },
+        { header: 'HSN/SAC Code', key: 'hsnSacCode' },
+        { header: 'Classification', key: 'taxClassification' },
+        { header: 'GST Rate %', key: 'gstRate' },
+        { header: 'Units Sold', key: 'unitsSold' },
+        { header: 'Taxable Value', key: 'taxableValue' },
+        { header: 'CGST', key: 'cgstAmount' },
+        { header: 'SGST', key: 'sgstAmount' },
+        { header: 'IGST', key: 'igstAmount' },
+        { header: 'Total Tax', key: 'totalTax' },
+      ];
+      rows = hsnData.hsnSummary.map((r) => ({
+        currency: r.currency,
+        hsnSacCode: r.hsnSacCode || 'UNASSIGNED',
+        taxClassification: r.taxClassification,
+        gstRate: r.gstRate ?? 0,
+        unitsSold: r.unitsSold,
+        taxableValue: roundMoney(r.taxableValue),
+        cgstAmount: roundMoney(r.cgstAmount),
+        sgstAmount: roundMoney(r.sgstAmount),
+        igstAmount: roundMoney(r.igstAmount),
+        totalTax: roundMoney(r.totalTax),
+      }));
     }
 
     const csv = buildCsv(columns, rows);
@@ -1327,6 +1394,230 @@ const getProfitReport = async (req, res, next) => {
   }
 };
 
+/**
+ * Build operational GST summary separating:
+ * - GST-charged sales (`taxSnapshot.gstApplied === true`), grouped strictly by Sale.currency
+ * - Non-GST / Composition sales (`taxSnapshot.gstApplied === false`)
+ * - Legacy pre-Phase-19 sales (`taxSnapshot` missing -> NEVER inferred!)
+ */
+const buildGstReportData = async ({ range, supplyType = '', rateFilter = null }) => {
+  const baseMatch = { status: 'COMPLETED' };
+  if (range?.dateFilter) baseMatch.saleDate = range.dateFilter;
+
+  const gstMatch = { ...baseMatch, 'taxSnapshot.gstApplied': true };
+  if (supplyType && ['INTRA_STATE', 'INTER_STATE'].includes(supplyType)) {
+    gstMatch['taxSnapshot.supplyType'] = supplyType;
+  }
+
+  const [gstByCurrencyRows, nonGstRows, legacyRows, rateRows, hsnRows] = await Promise.all([
+    Sale.aggregate([
+      { $match: gstMatch },
+      {
+        $group: {
+          _id: { $ifNull: ['$currency', 'UNSPECIFIED'] },
+          invoiceCount: { $sum: 1 },
+          b2bCount: {
+            $sum: {
+              $cond: [
+                { $gt: [{ $strLenCP: { $ifNull: ['$taxSnapshot.customerGstin', ''] } }, 0] },
+                1,
+                0,
+              ],
+            },
+          },
+          totalTaxableValue: { $sum: { $ifNull: ['$taxSnapshot.totalTaxableValue', 0] } },
+          totalCgst: { $sum: { $ifNull: ['$taxSnapshot.totalCgst', 0] } },
+          totalSgst: { $sum: { $ifNull: ['$taxSnapshot.totalSgst', 0] } },
+          totalIgst: { $sum: { $ifNull: ['$taxSnapshot.totalIgst', 0] } },
+          totalTax: { $sum: { $ifNull: ['$taxSnapshot.totalTax', 0] } },
+          totalInvoiceValue: { $sum: { $ifNull: ['$taxSnapshot.grandTotal', '$total'] } },
+        },
+      },
+      { $sort: { _id: 1 } },
+    ]),
+    Sale.aggregate([
+      { $match: { ...baseMatch, 'taxSnapshot.gstApplied': false } },
+      {
+        $group: {
+          _id: {
+            currency: { $ifNull: ['$currency', 'UNSPECIFIED'] },
+            registrationType: { $ifNull: ['$taxSnapshot.registrationType', 'NONE'] },
+          },
+          invoiceCount: { $sum: 1 },
+          totalValue: { $sum: { $ifNull: ['$total', 0] } },
+        },
+      },
+      { $sort: { '_id.currency': 1 } },
+    ]),
+    Sale.aggregate([
+      { $match: { ...baseMatch, taxSnapshot: { $exists: false } } },
+      {
+        $group: {
+          _id: { $ifNull: ['$currency', 'UNSPECIFIED'] },
+          invoiceCount: { $sum: 1 },
+          totalValue: { $sum: { $ifNull: ['$total', 0] } },
+        },
+      },
+      { $sort: { _id: 1 } },
+    ]),
+    Sale.aggregate([
+      { $match: gstMatch },
+      { $unwind: '$items' },
+      ...(rateFilter !== null ? [{ $match: { 'items.gstRate': rateFilter } }] : []),
+      {
+        $group: {
+          _id: {
+            currency: { $ifNull: ['$currency', 'UNSPECIFIED'] },
+            taxClassification: { $ifNull: ['$items.taxClassification', 'NON_GST'] },
+            gstRate: { $ifNull: ['$items.gstRate', 0] },
+          },
+          unitsSold: { $sum: { $ifNull: ['$items.quantity', 0] } },
+          taxableValue: { $sum: { $ifNull: ['$items.taxableValue', 0] } },
+          cgstAmount: { $sum: { $ifNull: ['$items.cgstAmount', 0] } },
+          sgstAmount: { $sum: { $ifNull: ['$items.sgstAmount', 0] } },
+          igstAmount: { $sum: { $ifNull: ['$items.igstAmount', 0] } },
+          totalTax: { $sum: { $ifNull: ['$items.totalTax', 0] } },
+        },
+      },
+      { $sort: { '_id.currency': 1, '_id.gstRate': 1, '_id.taxClassification': 1 } },
+    ]),
+    Sale.aggregate([
+      { $match: gstMatch },
+      { $unwind: '$items' },
+      ...(rateFilter !== null ? [{ $match: { 'items.gstRate': rateFilter } }] : []),
+      {
+        $group: {
+          _id: {
+            currency: { $ifNull: ['$currency', 'UNSPECIFIED'] },
+            hsnSacCode: { $ifNull: ['$items.hsnSacCode', ''] },
+            taxClassification: { $ifNull: ['$items.taxClassification', 'NON_GST'] },
+            gstRate: { $ifNull: ['$items.gstRate', 0] },
+          },
+          unitsSold: { $sum: { $ifNull: ['$items.quantity', 0] } },
+          taxableValue: { $sum: { $ifNull: ['$items.taxableValue', 0] } },
+          cgstAmount: { $sum: { $ifNull: ['$items.cgstAmount', 0] } },
+          sgstAmount: { $sum: { $ifNull: ['$items.sgstAmount', 0] } },
+          igstAmount: { $sum: { $ifNull: ['$items.igstAmount', 0] } },
+          totalTax: { $sum: { $ifNull: ['$items.totalTax', 0] } },
+        },
+      },
+      { $sort: { '_id.currency': 1, '_id.hsnSacCode': 1, '_id.gstRate': 1 } },
+    ]),
+  ]);
+
+  const byCurrency = (gstByCurrencyRows || []).map((r) => ({
+    currency: r._id || 'UNSPECIFIED',
+    invoiceCount: r.invoiceCount || 0,
+    b2bCount: r.b2bCount || 0,
+    b2cCount: Math.max(0, (r.invoiceCount || 0) - (r.b2bCount || 0)),
+    totalTaxableValue: roundMoney(r.totalTaxableValue || 0),
+    totalCgst: roundMoney(r.totalCgst || 0),
+    totalSgst: roundMoney(r.totalSgst || 0),
+    totalIgst: roundMoney(r.totalIgst || 0),
+    totalTax: roundMoney(r.totalTax || 0),
+    totalInvoiceValue: roundMoney(r.totalInvoiceValue || 0),
+  }));
+
+  const nonGstSales = (nonGstRows || []).map((r) => ({
+    currency: r._id?.currency || 'UNSPECIFIED',
+    registrationType: r._id?.registrationType || 'NONE',
+    invoiceCount: r.invoiceCount || 0,
+    totalValue: roundMoney(r.totalValue || 0),
+  }));
+
+  const legacyUnspecifiedSales = (legacyRows || []).map((r) => ({
+    currency: r._id || 'UNSPECIFIED',
+    invoiceCount: r.invoiceCount || 0,
+    totalValue: roundMoney(r.totalValue || 0),
+  }));
+
+  const rateSummary = (rateRows || []).map((r) => ({
+    currency: r._id?.currency || 'UNSPECIFIED',
+    taxClassification: r._id?.taxClassification || 'NON_GST',
+    gstRate: r._id?.gstRate ?? 0,
+    unitsSold: r.unitsSold || 0,
+    taxableValue: roundMoney(r.taxableValue || 0),
+    cgstAmount: roundMoney(r.cgstAmount || 0),
+    sgstAmount: roundMoney(r.sgstAmount || 0),
+    igstAmount: roundMoney(r.igstAmount || 0),
+    totalTax: roundMoney(r.totalTax || 0),
+  }));
+
+  const hsnSummary = (hsnRows || []).map((r) => ({
+    currency: r._id?.currency || 'UNSPECIFIED',
+    hsnSacCode: r._id?.hsnSacCode || '',
+    taxClassification: r._id?.taxClassification || 'NON_GST',
+    gstRate: r._id?.gstRate ?? 0,
+    unitsSold: r.unitsSold || 0,
+    taxableValue: roundMoney(r.taxableValue || 0),
+    cgstAmount: roundMoney(r.cgstAmount || 0),
+    sgstAmount: roundMoney(r.sgstAmount || 0),
+    igstAmount: roundMoney(r.igstAmount || 0),
+    totalTax: roundMoney(r.totalTax || 0),
+  }));
+
+  return {
+    range: { startDate: range?.startDate || null, endDate: range?.endDate || null },
+    byCurrency,
+    nonGstSales,
+    legacyUnspecifiedSales,
+    rateSummary,
+    hsnSummary,
+    disclaimer:
+      'Operational GST summary only — not a statutory filing-ready GSTR-1/GSTR-3B return. Verify all tax figures, HSN codes, and classifications with your CA or tax advisor before filing.',
+  };
+};
+
+/**
+ * GET /api/reports/gst
+ */
+const getGstReport = async (req, res, next) => {
+  try {
+    const range = parseDateRange(req.query);
+    if (range.error) {
+      return res.status(400).json({
+        success: false,
+        error: range.errorType,
+        message: range.error,
+      });
+    }
+
+    const supplyType = String(req.query.supplyType || '').trim().toUpperCase();
+    if (supplyType && supplyType !== 'ALL' && !['INTRA_STATE', 'INTER_STATE'].includes(supplyType)) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: 'supplyType must be INTRA_STATE, INTER_STATE, or ALL.',
+      });
+    }
+
+    let rateFilter = null;
+    if (req.query.rate !== undefined && req.query.rate !== '' && req.query.rate !== 'all') {
+      const parsedRate = Number(req.query.rate);
+      if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 28) {
+        return res.status(400).json({
+          success: false,
+          error: 'ValidationError',
+          message: 'rate filter must be a number between 0 and 28.',
+        });
+      }
+      rateFilter = parsedRate;
+    }
+
+    if (!ensureDbConnected(res)) return;
+
+    const data = await buildGstReportData({
+      range,
+      supplyType: supplyType === 'ALL' ? '' : supplyType,
+      rateFilter,
+    });
+
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 module.exports = {
   getSalesReport,
   getBestSellersReport,
@@ -1334,6 +1625,7 @@ module.exports = {
   getStockMovementsReport,
   getCustomersReport,
   getProfitReport,
+  getGstReport,
   exportCsvReport,
   parseDateRange,
   formatOffsetForMongo,

@@ -50,6 +50,60 @@ const settingsSchema = new mongoose.Schema(
       },
       default: 'table',
     },
+    // Opt-in GST & Business Tax Settings (strictly disabled by default; never assumes registration)
+    taxSettings: {
+      gstEnabled: {
+        type: Boolean,
+        default: false,
+      },
+      registrationType: {
+        type: String,
+        enum: {
+          values: ['NONE', 'REGULAR', 'COMPOSITION'],
+          message: '"{VALUE}" is not a valid GST registration type',
+        },
+        default: 'NONE',
+      },
+      legalBusinessName: {
+        type: String,
+        trim: true,
+        default: '',
+        maxlength: [150, 'Legal business name cannot exceed 150 characters'],
+      },
+      gstin: {
+        type: String,
+        trim: true,
+        uppercase: true,
+        default: '',
+        maxlength: [15, 'GSTIN must be 15 characters'],
+      },
+      businessStateCode: {
+        type: String,
+        trim: true,
+        default: '',
+        maxlength: [2, 'State code must be 2 digits'],
+      },
+      businessStateName: {
+        type: String,
+        trim: true,
+        default: '',
+        maxlength: [80, 'State name cannot exceed 80 characters'],
+      },
+      defaultPricingMode: {
+        type: String,
+        enum: {
+          values: ['EXCLUSIVE', 'INCLUSIVE'],
+          message: '"{VALUE}" is not a valid default pricing mode',
+        },
+        default: 'INCLUSIVE',
+      },
+      defaultTaxRate: {
+        type: Number,
+        default: null,
+        min: [0, 'Default GST rate cannot be negative'],
+        max: [28, 'Default GST rate cannot exceed 28%'],
+      },
+    },
   },
   {
     timestamps: true,

@@ -1,6 +1,18 @@
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { Settings, User, Sale } = require('../models');
+const { validateTaxSettings } = require('../utils/tax');
+
+const DEFAULT_TAX_SETTINGS = {
+  gstEnabled: false,
+  registrationType: 'NONE',
+  legalBusinessName: '',
+  gstin: '',
+  businessStateCode: '',
+  businessStateName: '',
+  defaultPricingMode: 'INCLUSIVE',
+  defaultTaxRate: null,
+};
 
 const DEFAULT_SETTINGS = {
   shopName: 'Stockroom Boutique',
@@ -8,6 +20,7 @@ const DEFAULT_SETTINGS = {
   currency: 'INR',
   defaultLowStockThreshold: 5,
   defaultProductView: 'table',
+  taxSettings: DEFAULT_TAX_SETTINGS,
 };
 
 const VALID_CURRENCIES = ['INR', 'USD'];
@@ -25,14 +38,26 @@ const ensureDbConnected = (res) => {
   return true;
 };
 
+const serializeTaxSettings = (tax) => ({
+  gstEnabled: Boolean(tax?.gstEnabled),
+  registrationType: tax?.registrationType || 'NONE',
+  legalBusinessName: tax?.legalBusinessName || '',
+  gstin: tax?.gstin || '',
+  businessStateCode: tax?.businessStateCode || '',
+  businessStateName: tax?.businessStateName || '',
+  defaultPricingMode: tax?.defaultPricingMode || 'INCLUSIVE',
+  defaultTaxRate: tax?.defaultTaxRate !== undefined ? tax.defaultTaxRate : null,
+});
+
 const serializeSettings = (doc) => {
-  if (!doc) return { ...DEFAULT_SETTINGS, updatedAt: null };
+  if (!doc) return { ...DEFAULT_SETTINGS, taxSettings: { ...DEFAULT_TAX_SETTINGS }, updatedAt: null };
   return {
     shopName: doc.shopName || DEFAULT_SETTINGS.shopName,
     storeAddress: doc.storeAddress || '',
     currency: doc.currency || DEFAULT_SETTINGS.currency,
     defaultLowStockThreshold: doc.defaultLowStockThreshold ?? DEFAULT_SETTINGS.defaultLowStockThreshold,
     defaultProductView: doc.defaultProductView || DEFAULT_SETTINGS.defaultProductView,
+    taxSettings: serializeTaxSettings(doc.taxSettings),
     updatedAt: doc.updatedAt || null,
   };
 };
@@ -66,6 +91,7 @@ const updateSettings = async (req, res, next) => {
       currency,
       defaultLowStockThreshold,
       defaultProductView,
+      taxSettings,
     } = req.body || {};
 
     const updates = {};
@@ -138,9 +164,39 @@ const updateSettings = async (req, res, next) => {
 
     if (!ensureDbConnected(res)) return;
 
+    let existingSettings = null;
+    if (updates.currency !== undefined || taxSettings !== undefined) {
+      existingSettings = await Settings.findOne({ singletonKey: 'default' });
+    }
+
+    // Validate & enforce pre-enable requirements for GST business settings
+    if (taxSettings !== undefined) {
+      if (!taxSettings || typeof taxSettings !== 'object' || Array.isArray(taxSettings)) {
+        return res.status(400).json({
+          success: false,
+          error: 'ValidationError',
+          message: 'taxSettings must be an object.',
+        });
+      }
+      const fallbackShopName =
+        updates.shopName || existingSettings?.shopName || DEFAULT_SETTINGS.shopName;
+      const taxCheck = validateTaxSettings(
+        taxSettings,
+        existingSettings?.taxSettings || DEFAULT_TAX_SETTINGS,
+        fallbackShopName
+      );
+      if (taxCheck.error) {
+        return res.status(400).json({
+          success: false,
+          error: 'InvalidTaxSettings',
+          message: taxCheck.error,
+        });
+      }
+      updates.taxSettings = taxCheck.value;
+    }
+
     // Guard against changing store currency while historical sales lack a currency snapshot
     if (updates.currency !== undefined) {
-      const existingSettings = await Settings.findOne({ singletonKey: 'default' });
       const currentCurrency = existingSettings?.currency || DEFAULT_SETTINGS.currency;
 
       if (updates.currency !== currentCurrency) {

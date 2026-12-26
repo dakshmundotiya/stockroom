@@ -82,6 +82,31 @@ const getLocalPeriodBounds = (rawTzOffset) => {
  * Legacy sales lacking a `currency` field are classified explicitly as 'UNSPECIFIED'
  * — never silently assumed to be INR or USD.
  */
+/**
+ * MongoDB expression returning Net Sales Revenue EX-GST:
+ * - For GST-charged sales (`taxSnapshot.gstApplied === true`), uses `taxSnapshot.totalTaxableValue`
+ *   so pass-through output GST liability is NEVER counted as shop revenue or profit.
+ * - For non-GST, composition, or legacy pre-Phase-19 sales, uses `total` unchanged.
+ */
+const SALE_NET_REVENUE_EXPR = {
+  $cond: [
+    { $eq: ['$taxSnapshot.gstApplied', true] },
+    { $ifNull: ['$taxSnapshot.totalTaxableValue', { $ifNull: ['$total', 0] }] },
+    { $ifNull: ['$total', 0] },
+  ],
+};
+
+/**
+ * MongoDB expression returning output GST collected (0 for non-GST/composition/legacy sales).
+ */
+const SALE_OUTPUT_TAX_EXPR = {
+  $cond: [
+    { $eq: ['$taxSnapshot.gstApplied', true] },
+    { $ifNull: ['$taxSnapshot.totalTax', 0] },
+    0,
+  ],
+};
+
 const aggregateSalesByCurrency = async (matchFilter) => {
   const rows = await Sale.aggregate([
     { $match: matchFilter },
@@ -91,7 +116,8 @@ const aggregateSalesByCurrency = async (matchFilter) => {
         salesCount: { $sum: 1 },
         subtotal: { $sum: { $ifNull: ['$subtotal', 0] } },
         discounts: { $sum: { $ifNull: ['$discount', 0] } },
-        revenue: { $sum: { $ifNull: ['$total', 0] } },
+        revenue: { $sum: SALE_NET_REVENUE_EXPR },
+        outputTaxCollected: { $sum: SALE_OUTPUT_TAX_EXPR },
         cogs: { $sum: SALE_COGS_EXPR },
       },
     },
@@ -109,6 +135,7 @@ const aggregateSalesByCurrency = async (matchFilter) => {
       subtotal: roundMoney(row.subtotal || 0),
       discounts: roundMoney(row.discounts || 0),
       revenue,
+      outputTaxCollected: roundMoney(row.outputTaxCollected || 0),
       cogs,
       grossProfit,
       grossMarginPct: roundPct(grossProfit, revenue),
@@ -414,7 +441,8 @@ const computeProfitReport = async ({ range, groupBy = 'month' }) => {
           salesCount: { $sum: 1 },
           subtotal: { $sum: { $ifNull: ['$subtotal', 0] } },
           discounts: { $sum: { $ifNull: ['$discount', 0] } },
-          revenue: { $sum: { $ifNull: ['$total', 0] } },
+          revenue: { $sum: SALE_NET_REVENUE_EXPR },
+          outputTaxCollected: { $sum: SALE_OUTPUT_TAX_EXPR },
           cogs: { $sum: SALE_COGS_EXPR },
         },
       },
@@ -582,6 +610,8 @@ module.exports = {
   roundMoney,
   roundPct,
   SALE_COGS_EXPR,
+  SALE_NET_REVENUE_EXPR,
+  SALE_OUTPUT_TAX_EXPR,
   getActiveStoreCurrency,
   getLocalPeriodBounds,
   aggregateSalesByCurrency,

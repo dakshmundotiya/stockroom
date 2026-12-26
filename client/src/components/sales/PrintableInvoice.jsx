@@ -1,7 +1,9 @@
 import React from 'react';
 import { Store } from 'lucide-react';
 import { useInventory } from '../../context/InventoryContext';
+import { formatCurrency as formatMoney } from '../../utils/currency';
 import { PAYMENT_METHOD_LABELS } from '../../services/saleService';
+import { TAX_CLASSIFICATION_LABELS } from '../../utils/indianStates';
 
 const formatInvoiceDate = (val) => {
   if (!val) return '—';
@@ -17,15 +19,23 @@ const formatInvoiceDate = (val) => {
 };
 
 /**
- * Clean, print-friendly retail invoice (no GST/tax calculation in v1).
- * Uses the persisted shop name & address from Settings and reactive currency formatting.
+ * Clean, print-friendly retail invoice / GST Tax Invoice.
+ * Reads GST metadata STRICTLY from immutable `sale.taxSnapshot` and `sale.items[]`
+ * — never infers or recalculates historical tax from live Settings.
  */
 export const PrintableInvoice = ({ sale, className = '' }) => {
-  const { settings, formatCurrency } = useInventory();
+  const { settings } = useInventory();
 
   if (!sale) return null;
 
-  const shopName = settings?.shopName || 'Stockroom Boutique';
+  const invoiceCurrency = sale.currency || settings?.currency || 'INR';
+  const fmt = (val) => formatMoney(val, invoiceCurrency);
+
+  const tax = sale.taxSnapshot || null;
+  const isGstInvoice = Boolean(tax?.gstApplied);
+  const isComposition = tax?.registrationType === 'COMPOSITION';
+
+  const shopName = (tax && tax.businessLegalName) || settings?.shopName || 'Stockroom Boutique';
   const storeAddress = settings?.storeAddress || '';
   const paymentLabel = PAYMENT_METHOD_LABELS[sale.paymentMethod] || sale.paymentMethod;
   const snapshot = sale.customerSnapshot || {};
@@ -33,7 +43,36 @@ export const PrintableInvoice = ({ sale, className = '' }) => {
   const billPhone = snapshot.phone || sale.customerPhone || '';
   const billEmail = snapshot.email || '';
   const billAddress = snapshot.address || '';
-  const hasCustomer = Boolean(billName || billPhone || billEmail || billAddress);
+  const billGstin = tax?.customerGstin || snapshot.gstin || '';
+  const hasCustomer = Boolean(billName || billPhone || billEmail || billAddress || billGstin);
+
+  // Build rate-wise summary directly from immutable line-item snapshots
+  const rateBuckets = [];
+  if (isGstInvoice) {
+    const map = new Map();
+    (sale.items || []).forEach((item) => {
+      const rateKey = `${item.taxClassification || 'NON_GST'}:${item.gstRate ?? 0}`;
+      if (!map.has(rateKey)) {
+        map.set(rateKey, {
+          key: rateKey,
+          classification: TAX_CLASSIFICATION_LABELS[item.taxClassification] || item.taxClassification || 'Taxable',
+          rate: item.gstRate ?? 0,
+          taxableValue: 0,
+          cgstAmount: 0,
+          sgstAmount: 0,
+          igstAmount: 0,
+          totalTax: 0,
+        });
+      }
+      const b = map.get(rateKey);
+      b.taxableValue += Number(item.taxableValue || 0);
+      b.cgstAmount += Number(item.cgstAmount || 0);
+      b.sgstAmount += Number(item.sgstAmount || 0);
+      b.igstAmount += Number(item.igstAmount || 0);
+      b.totalTax += Number(item.totalTax || 0);
+    });
+    rateBuckets.push(...Array.from(map.values()).sort((a, b) => a.rate - b.rate));
+  }
 
   return (
     <div
@@ -56,11 +95,21 @@ export const PrintableInvoice = ({ sale, className = '' }) => {
               {storeAddress}
             </p>
           )}
+          {tax?.businessGstin && (
+            <p className="text-label-sm font-mono text-on-surface-variant">
+              GSTIN: <strong className="text-on-surface">{tax.businessGstin}</strong>
+            </p>
+          )}
+          {tax?.businessStateName && (
+            <p className="text-label-sm text-muted">
+              State: {tax.businessStateName} ({tax.businessStateCode})
+            </p>
+          )}
         </div>
 
         <div className="text-right space-y-0.5 shrink-0">
           <span className="text-label-sm uppercase tracking-wider text-muted font-medium block">
-            Invoice
+            {isGstInvoice ? 'Tax Invoice' : isComposition ? 'Bill of Supply' : 'Invoice'}
           </span>
           <p className="font-mono text-body-md font-semibold text-on-surface tabular-nums">
             {sale.invoiceNumber}
@@ -91,9 +140,19 @@ export const PrintableInvoice = ({ sale, className = '' }) => {
               {billAddress && (
                 <p className="text-on-surface-variant whitespace-pre-line">{billAddress}</p>
               )}
+              {billGstin && (
+                <p className="text-label-sm font-mono text-on-surface-variant">
+                  GSTIN: <strong className="text-on-surface">{billGstin}</strong>
+                </p>
+              )}
             </div>
           ) : (
             <p className="text-on-surface-variant">Walk-in Customer</p>
+          )}
+          {isGstInvoice && tax?.placeOfSupplyStateName && (
+            <p className="text-label-sm text-muted mt-1">
+              Place of Supply: {tax.placeOfSupplyStateName} ({tax.placeOfSupplyStateCode})
+            </p>
           )}
         </div>
 
@@ -108,14 +167,27 @@ export const PrintableInvoice = ({ sale, className = '' }) => {
         </div>
       </div>
 
+      {isComposition && (
+        <div className="px-3 py-2 rounded bg-surface-canvas border border-border-default text-label-sm text-on-surface-variant text-center font-medium">
+          Composition Taxable Person — Not eligible to collect tax on supplies.
+        </div>
+      )}
+
       {/* Itemized Table */}
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-left text-body-sm tabular-nums">
           <thead>
             <tr className="border-b border-border-default text-label-sm uppercase tracking-wider text-muted">
               <th className="py-2 pr-3 font-medium">Item</th>
+              {isGstInvoice && <th className="py-2 px-2 font-medium">HSN/SAC</th>}
               <th className="py-2 px-2 text-right font-medium">Qty</th>
               <th className="py-2 px-2 text-right font-medium">Unit Price</th>
+              {isGstInvoice && (
+                <>
+                  <th className="py-2 px-2 text-right font-medium">Taxable</th>
+                  <th className="py-2 px-2 text-right font-medium">GST</th>
+                </>
+              )}
               <th className="py-2 pl-2 text-right font-medium">Amount</th>
             </tr>
           </thead>
@@ -128,12 +200,29 @@ export const PrintableInvoice = ({ sale, className = '' }) => {
                     <span className="font-mono text-label-sm text-muted block">{item.sku}</span>
                   )}
                 </td>
+                {isGstInvoice && (
+                  <td className="py-2.5 px-2 font-mono text-label-sm text-muted">
+                    {item.hsnSacCode || '—'}
+                  </td>
+                )}
                 <td className="py-2.5 px-2 text-right text-on-surface-variant">{item.quantity}</td>
                 <td className="py-2.5 px-2 text-right text-on-surface-variant">
-                  {formatCurrency(item.unitPrice)}
+                  {fmt(item.unitPrice)}
                 </td>
+                {isGstInvoice && (
+                  <>
+                    <td className="py-2.5 px-2 text-right text-on-surface-variant">
+                      {fmt(item.taxableValue ?? item.lineTotal)}
+                    </td>
+                    <td className="py-2.5 px-2 text-right text-label-sm text-on-surface-variant whitespace-nowrap">
+                      {item.gstApplicable
+                        ? `${item.gstRate}% (${fmt(item.totalTax || 0)})`
+                        : TAX_CLASSIFICATION_LABELS[item.taxClassification] || '0%'}
+                    </td>
+                  </>
+                )}
                 <td className="py-2.5 pl-2 text-right font-medium text-on-surface">
-                  {formatCurrency(item.lineTotal)}
+                  {fmt(isGstInvoice ? (item.linePayable ?? item.lineTotal) : item.lineTotal)}
                 </td>
               </tr>
             ))}
@@ -146,24 +235,108 @@ export const PrintableInvoice = ({ sale, className = '' }) => {
         <div className="flex items-center justify-between text-on-surface-variant">
           <span>Subtotal</span>
           <span className="tabular-nums font-medium text-on-surface">
-            {formatCurrency(sale.subtotal)}
+            {fmt(sale.subtotal)}
           </span>
         </div>
         {(sale.discount || 0) > 0 && (
           <div className="flex items-center justify-between text-on-surface-variant">
             <span>Discount</span>
             <span className="tabular-nums font-medium text-error">
-              -{formatCurrency(sale.discount)}
+              -{fmt(sale.discount)}
             </span>
           </div>
+        )}
+        {isGstInvoice && (
+          <>
+            <div className="flex items-center justify-between text-on-surface-variant">
+              <span>Total Taxable Value</span>
+              <span className="tabular-nums font-medium text-on-surface">
+                {fmt(tax.totalTaxableValue)}
+              </span>
+            </div>
+            {tax.supplyType === 'INTER_STATE' ? (
+              <div className="flex items-center justify-between text-on-surface-variant">
+                <span>IGST</span>
+                <span className="tabular-nums font-medium text-on-surface">
+                  {fmt(tax.totalIgst)}
+                </span>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between text-on-surface-variant">
+                  <span>CGST</span>
+                  <span className="tabular-nums font-medium text-on-surface">
+                    {fmt(tax.totalCgst)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-on-surface-variant">
+                  <span>SGST</span>
+                  <span className="tabular-nums font-medium text-on-surface">
+                    {fmt(tax.totalSgst)}
+                  </span>
+                </div>
+              </>
+            )}
+            <div className="flex items-center justify-between text-on-surface-variant">
+              <span>Total Tax</span>
+              <span className="tabular-nums font-medium text-on-surface">
+                {fmt(tax.totalTax)}
+              </span>
+            </div>
+          </>
         )}
         <div className="flex items-center justify-between pt-2 border-t border-border-default text-body-lg font-semibold text-on-surface">
           <span>Grand Total</span>
           <span className="tabular-nums text-primary-container">
-            {formatCurrency(sale.total)}
+            {fmt(sale.total)}
           </span>
         </div>
       </div>
+
+      {/* Rate-wise Tax Summary */}
+      {isGstInvoice && rateBuckets.length > 0 && (
+        <div className="pt-3 border-t border-border-default space-y-1.5">
+          <span className="text-label-sm uppercase tracking-wider text-muted font-medium block">
+            Tax Summary
+          </span>
+          <table className="w-full border-collapse text-left text-label-sm tabular-nums">
+            <thead>
+              <tr className="border-b border-border-default text-muted">
+                <th className="py-1 pr-2 font-medium">Rate / Class</th>
+                <th className="py-1 px-2 text-right font-medium">Taxable</th>
+                {tax.supplyType === 'INTER_STATE' ? (
+                  <th className="py-1 px-2 text-right font-medium">IGST</th>
+                ) : (
+                  <>
+                    <th className="py-1 px-2 text-right font-medium">CGST</th>
+                    <th className="py-1 px-2 text-right font-medium">SGST</th>
+                  </>
+                )}
+                <th className="py-1 pl-2 text-right font-medium">Total Tax</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-default">
+              {rateBuckets.map((b) => (
+                <tr key={b.key}>
+                  <td className="py-1 pr-2 text-on-surface">
+                    {b.rate > 0 ? `${b.rate}% GST` : b.classification}
+                  </td>
+                  <td className="py-1 px-2 text-right text-on-surface-variant">{fmt(b.taxableValue)}</td>
+                  {tax.supplyType === 'INTER_STATE' ? (
+                    <td className="py-1 px-2 text-right text-on-surface-variant">{fmt(b.igstAmount)}</td>
+                  ) : (
+                    <>
+                      <td className="py-1 px-2 text-right text-on-surface-variant">{fmt(b.cgstAmount)}</td>
+                      <td className="py-1 px-2 text-right text-on-surface-variant">{fmt(b.sgstAmount)}</td>
+                    </>
+                  )}
+                  <td className="py-1 pl-2 text-right font-medium text-on-surface">{fmt(b.totalTax)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {sale.note && (
         <div className="pt-3 border-t border-border-default text-body-sm">

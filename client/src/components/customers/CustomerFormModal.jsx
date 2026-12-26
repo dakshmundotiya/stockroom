@@ -2,10 +2,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import { AlertTriangle, RotateCcw, UserCheck, AlertCircle } from 'lucide-react';
 import Modal from '../common/Modal';
 import Input from '../common/Input';
+import Select from '../common/Select';
 import Button from '../common/Button';
 import Badge from '../common/Badge';
 import { useToast } from '../../context/ToastContext';
 import customerService from '../../services/customerService';
+import { INDIAN_STATE_OPTIONS, GSTIN_RE } from '../../utils/indianStates';
 
 const EMAIL_RE = /^\S+@\S+\.\S+$/;
 
@@ -14,6 +16,8 @@ const EMPTY_FORM = {
   phone: '',
   email: '',
   address: '',
+  gstin: '',
+  stateCode: '',
   notes: '',
 };
 
@@ -60,6 +64,8 @@ export const CustomerFormModal = ({
         phone: customer.phone || '',
         email: customer.email || '',
         address: customer.address || '',
+        gstin: customer.gstin || '',
+        stateCode: customer.stateCode || '',
         notes: customer.notes || '',
       });
     } else {
@@ -68,6 +74,8 @@ export const CustomerFormModal = ({
         phone: initialPhone || '',
         email: '',
         address: '',
+        gstin: '',
+        stateCode: '',
         notes: '',
       });
     }
@@ -146,6 +154,13 @@ export const CustomerFormModal = ({
       next.notes = 'Notes cannot exceed 1000 characters.';
     }
 
+    const cleanGstin = form.gstin.trim().toUpperCase();
+    if (cleanGstin && !GSTIN_RE.test(cleanGstin)) {
+      next.gstin = 'Invalid 15-character Indian GSTIN format.';
+    } else if (cleanGstin && form.stateCode && cleanGstin.slice(0, 2) !== form.stateCode) {
+      next.stateCode = `State code must match GSTIN prefix (${cleanGstin.slice(0, 2)}).`;
+    }
+
     setErrors(next);
     return Object.keys(next).length === 0;
   };
@@ -162,6 +177,8 @@ export const CustomerFormModal = ({
       phone: form.phone.trim(),
       email: form.email.trim(),
       address: form.address.trim(),
+      gstin: form.gstin.trim().toUpperCase(),
+      stateCode: form.stateCode,
       notes: form.notes.trim(),
       allowDuplicatePhone: allowDuplicate,
     };
@@ -377,6 +394,39 @@ export const CustomerFormModal = ({
             className="w-full rounded border border-border-default bg-surface-container-lowest px-3 py-2 text-body-sm text-on-surface placeholder:text-muted focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container"
           />
           {errors.address && <p className="text-label-sm text-error">{errors.address}</p>}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <Input
+            label="Customer GSTIN (B2B Optional)"
+            placeholder="e.g. 27ABCDE1234F1Z5"
+            value={form.gstin}
+            onChange={(e) => {
+              const val = e.target.value.toUpperCase();
+              setForm((prev) => ({
+                ...prev,
+                gstin: val,
+                stateCode:
+                  !prev.stateCode && val.length >= 2 && INDIAN_STATE_OPTIONS.some((o) => o.value === val.slice(0, 2))
+                    ? val.slice(0, 2)
+                    : prev.stateCode,
+              }));
+              setErrors((prev) => ({ ...prev, gstin: '', stateCode: '' }));
+            }}
+            error={errors.gstin}
+            maxLength={15}
+            disabled={isSaving}
+            className="font-mono uppercase placeholder:normal-case"
+          />
+
+          <Select
+            label="State (Place of Supply)"
+            value={form.stateCode}
+            onChange={handleChange('stateCode')}
+            error={errors.stateCode}
+            disabled={isSaving}
+            options={INDIAN_STATE_OPTIONS}
+          />
         </div>
 
         <div className="space-y-1">

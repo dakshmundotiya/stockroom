@@ -37,6 +37,8 @@ import saleService, {
   PAYMENT_METHODS,
   generateClientRequestId,
 } from '../services/saleService';
+import { INDIAN_STATE_OPTIONS } from '../utils/indianStates';
+import { previewCartTaxes } from '../utils/taxPreview';
 
 const PAYMENT_ICONS = {
   CASH: Banknote,
@@ -69,7 +71,11 @@ const ProductThumb = ({ src, alt }) => {
 
 export const PosPage = () => {
   const { addToast } = useToast();
-  const { refreshSummary, formatCurrency, currencyMeta } = useInventory();
+  const { settings, refreshSummary, formatCurrency, currencyMeta } = useInventory();
+  const taxSettings = settings?.taxSettings || null;
+  const isGstEnabled = Boolean(taxSettings?.gstEnabled);
+  const isRegularGst = isGstEnabled && taxSettings?.registrationType === 'REGULAR';
+  const isCompositionGst = isGstEnabled && taxSettings?.registrationType === 'COMPOSITION';
 
   // Catalog state
   const [products, setProducts] = useState([]);
@@ -88,6 +94,7 @@ export const PosPage = () => {
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [placeOfSupplyStateCode, setPlaceOfSupplyStateCode] = useState('');
   const [isNewCustomerOpen, setIsNewCustomerOpen] = useState(false);
   const [newCustomerSeedName, setNewCustomerSeedName] = useState('');
   const [note, setNote] = useState('');
@@ -131,11 +138,21 @@ export const PosPage = () => {
       setProducts(fetchedProducts);
       if (Array.isArray(catRes?.data)) setCategories(catRes.data);
 
-      // Keep cart maxStock aligned with refreshed live quantities
+      // Keep cart maxStock, price, and tax metadata aligned with refreshed live catalog
       setCart((prev) =>
         prev.map((item) => {
           const fresh = fetchedProducts.find((p) => p.id === item.productId);
-          return fresh ? { ...item, maxStock: fresh.quantity, unitPrice: fresh.sellingPrice } : item;
+          return fresh
+            ? {
+                ...item,
+                maxStock: fresh.quantity,
+                unitPrice: fresh.sellingPrice,
+                hsnSacCode: fresh.hsnSacCode || '',
+                taxClassification: fresh.taxClassification || 'NON_GST',
+                gstRate: fresh.gstRate ?? null,
+                taxPricingMode: fresh.taxPricingMode || 'INHERIT',
+              }
+            : item;
         })
       );
     } catch (err) {
@@ -170,7 +187,25 @@ export const PosPage = () => {
   }, [discountInput, parsedDiscount, subtotal, formatCurrency]);
 
   const discount = discountError ? 0 : roundMoney(parsedDiscount);
-  const grandTotal = roundMoney(Math.max(0, subtotal - discount));
+  const effectivePosState =
+    placeOfSupplyStateCode ||
+    selectedCustomer?.stateCode ||
+    (selectedCustomer?.gstin ? selectedCustomer.gstin.slice(0, 2) : '') ||
+    taxSettings?.businessStateCode ||
+    '';
+
+  const taxPreview = useMemo(
+    () =>
+      previewCartTaxes({
+        cart,
+        discount,
+        taxSettings,
+        placeOfSupplyStateCode: effectivePosState,
+      }),
+    [cart, discount, taxSettings, effectivePosState]
+  );
+
+  const grandTotal = taxPreview.grandTotal;
   const totalCartUnits = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   const hasStockIssues = cart.some(
@@ -208,6 +243,10 @@ export const PosPage = () => {
           unitPrice: product.sellingPrice,
           maxStock: product.quantity,
           quantity: 1,
+          hsnSacCode: product.hsnSacCode || '',
+          taxClassification: product.taxClassification || 'NON_GST',
+          gstRate: product.gstRate ?? null,
+          taxPricingMode: product.taxPricingMode || 'INHERIT',
         },
       ];
     });
@@ -262,6 +301,7 @@ export const PosPage = () => {
     setCart([]);
     setDiscountInput('');
     setSelectedCustomer(null);
+    setPlaceOfSupplyStateCode('');
     setCustomerName('');
     setCustomerPhone('');
     setNote('');
@@ -302,6 +342,7 @@ export const PosPage = () => {
         customerId: selectedCustomer?.id || null,
         customerName: selectedCustomer ? '' : customerName.trim(),
         customerPhone: selectedCustomer ? '' : customerPhone.trim(),
+        ...(isRegularGst && effectivePosState ? { placeOfSupplyStateCode: effectivePosState } : {}),
         note: note.trim(),
         clientRequestId,
       });
@@ -658,6 +699,13 @@ export const PosPage = () => {
                   if (cust) {
                     setCustomerName('');
                     setCustomerPhone('');
+                    if (cust.stateCode) {
+                      setPlaceOfSupplyStateCode(cust.stateCode);
+                    } else if (cust.gstin && cust.gstin.length >= 2) {
+                      setPlaceOfSupplyStateCode(cust.gstin.slice(0, 2));
+                    }
+                  } else {
+                    setPlaceOfSupplyStateCode('');
                   }
                 }}
                 onOpenNewCustomer={(seed) => {
@@ -670,6 +718,27 @@ export const PosPage = () => {
                 onWalkInPhoneChange={(e) => setCustomerPhone(e.target.value)}
                 disabled={isCheckingOut}
               />
+
+              {isRegularGst && (
+                <Select
+                  label="Place of Supply (GST State)"
+                  value={effectivePosState}
+                  onChange={(e) => setPlaceOfSupplyStateCode(e.target.value)}
+                  options={INDIAN_STATE_OPTIONS}
+                  disabled={isCheckingOut}
+                  helperText={
+                    taxPreview.supplyType === 'INTER_STATE'
+                      ? 'Inter-State supply — IGST applies'
+                      : 'Intra-State supply — CGST + SGST apply'
+                  }
+                />
+              )}
+
+              {isCompositionGst && (
+                <p className="text-label-sm text-muted px-2.5 py-1.5 rounded bg-surface-canvas border border-border-default">
+                  Composition Scheme active — no separate GST is collected on bills.
+                </p>
+              )}
 
               <Input
                 label="Note (Optional)"
@@ -696,12 +765,50 @@ export const PosPage = () => {
                   {discount > 0 ? `-${formatCurrency(discount)}` : formatCurrency(0)}
                 </span>
               </div>
+              {isRegularGst && taxPreview.totalTax > 0 && (
+                <>
+                  <div className="flex items-center justify-between text-on-surface-variant">
+                    <span>Taxable Value</span>
+                    <span className="tabular-nums font-medium text-on-surface">
+                      {formatCurrency(taxPreview.totalTaxableValue)}
+                    </span>
+                  </div>
+                  {taxPreview.supplyType === 'INTER_STATE' ? (
+                    <div className="flex items-center justify-between text-on-surface-variant">
+                      <span>IGST (est.)</span>
+                      <span className="tabular-nums font-medium text-on-surface">
+                        {formatCurrency(taxPreview.totalIgst)}
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between text-on-surface-variant">
+                        <span>CGST (est.)</span>
+                        <span className="tabular-nums font-medium text-on-surface">
+                          {formatCurrency(taxPreview.totalCgst)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-on-surface-variant">
+                        <span>SGST (est.)</span>
+                        <span className="tabular-nums font-medium text-on-surface">
+                          {formatCurrency(taxPreview.totalSgst)}
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
               <div className="flex items-center justify-between pt-2 border-t border-border-default text-body-lg font-semibold text-on-surface">
                 <span>Total Payable</span>
                 <span className="tabular-nums text-primary-container">
                   {formatCurrency(grandTotal)}
                 </span>
               </div>
+              {isRegularGst && (
+                <p className="text-label-sm text-muted pt-0.5">
+                  Advisory preview — final tax is calculated server-side on confirmation.
+                </p>
+              )}
             </div>
 
             <Button

@@ -72,6 +72,19 @@ const customerSchema = new mongoose.Schema(
       default: '',
       maxlength: [300, 'Address cannot exceed 300 characters'],
     },
+    gstin: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+      maxlength: [15, 'Customer GSTIN must be 15 characters'],
+    },
+    stateCode: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [2, 'State code must be 2 digits'],
+    },
     notes: {
       type: String,
       trim: true,

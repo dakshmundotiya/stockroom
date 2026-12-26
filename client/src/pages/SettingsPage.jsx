@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Store, Sliders, Shield, Save, AlertCircle, RotateCw } from 'lucide-react';
+import { Store, Sliders, Shield, Save, AlertCircle, RotateCw, FileText } from 'lucide-react';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import Select from '../components/common/Select';
@@ -9,6 +9,7 @@ import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
 import { useInventory } from '../context/InventoryContext';
 import settingsService from '../services/settingsService';
+import { INDIAN_STATE_OPTIONS, GSTIN_RE } from '../utils/indianStates';
 
 export const SettingsPage = () => {
   const { addToast } = useToast();
@@ -24,6 +25,13 @@ export const SettingsPage = () => {
   const [currency, setCurrency] = useState('INR');
   const [defaultThreshold, setDefaultThreshold] = useState('5');
   const [defaultProductView, setDefaultProductView] = useState('table');
+  const [gstEnabled, setGstEnabled] = useState(false);
+  const [registrationType, setRegistrationType] = useState('NONE');
+  const [legalBusinessName, setLegalBusinessName] = useState('');
+  const [businessGstin, setBusinessGstin] = useState('');
+  const [businessStateCode, setBusinessStateCode] = useState('');
+  const [defaultPricingMode, setDefaultPricingMode] = useState('INCLUSIVE');
+  const [defaultTaxRate, setDefaultTaxRate] = useState('');
   const [isSavingStore, setIsSavingStore] = useState(false);
   const [storeError, setStoreError] = useState('');
 
@@ -46,6 +54,16 @@ export const SettingsPage = () => {
         setCurrency(res.data.currency || 'INR');
         setDefaultThreshold(String(res.data.defaultLowStockThreshold ?? 5));
         setDefaultProductView(res.data.defaultProductView || 'table');
+        const tax = res.data.taxSettings || {};
+        setGstEnabled(Boolean(tax.gstEnabled));
+        setRegistrationType(tax.registrationType || 'NONE');
+        setLegalBusinessName(tax.legalBusinessName || '');
+        setBusinessGstin(tax.gstin || '');
+        setBusinessStateCode(tax.businessStateCode || '');
+        setDefaultPricingMode(tax.defaultPricingMode || 'INCLUSIVE');
+        setDefaultTaxRate(
+          tax.defaultTaxRate !== null && tax.defaultTaxRate !== undefined ? String(tax.defaultTaxRate) : ''
+        );
         setGlobalSettings(res.data);
       }
     } catch (err) {
@@ -80,6 +98,36 @@ export const SettingsPage = () => {
       return;
     }
 
+    const cleanGstin = businessGstin.trim().toUpperCase();
+    if (cleanGstin && !GSTIN_RE.test(cleanGstin)) {
+      setStoreError('Invalid GSTIN format. Expected a 15-character Indian GSTIN (e.g., 27ABCDE1234F1Z5).');
+      return;
+    }
+    if (cleanGstin && businessStateCode && cleanGstin.slice(0, 2) !== businessStateCode) {
+      setStoreError(`Business state code (${businessStateCode}) must match GSTIN prefix (${cleanGstin.slice(0, 2)}).`);
+      return;
+    }
+    if (gstEnabled) {
+      if (registrationType === 'NONE') {
+        setStoreError('Select a GST registration type (Regular or Composition) before enabling GST.');
+        return;
+      }
+      if (!cleanGstin) {
+        setStoreError('Enter a valid 15-character GSTIN before enabling GST.');
+        return;
+      }
+      if (!businessStateCode) {
+        setStoreError('Select your business state before enabling GST.');
+        return;
+      }
+    }
+
+    const parsedDefaultTax = defaultTaxRate.trim() === '' ? null : Number(defaultTaxRate);
+    if (parsedDefaultTax !== null && (!Number.isFinite(parsedDefaultTax) || parsedDefaultTax < 0 || parsedDefaultTax > 28)) {
+      setStoreError('Default GST rate must be between 0 and 28.');
+      return;
+    }
+
     try {
       setIsSavingStore(true);
       const res = await settingsService.updateSettings({
@@ -88,6 +136,15 @@ export const SettingsPage = () => {
         currency,
         defaultLowStockThreshold: thresholdNum,
         defaultProductView,
+        taxSettings: {
+          gstEnabled,
+          registrationType,
+          legalBusinessName: legalBusinessName.trim(),
+          gstin: cleanGstin,
+          businessStateCode,
+          defaultPricingMode,
+          defaultTaxRate: parsedDefaultTax,
+        },
       });
       if (res?.data) {
         setGlobalSettings(res.data);
@@ -298,6 +355,124 @@ export const SettingsPage = () => {
                     { value: 'grid', label: 'Visual Grid View (Photo cards)' },
                   ]}
                 />
+              </CardContent>
+            </Card>
+
+            {/* GST & Business Tax Settings (Opt-in; strictly disabled by default) */}
+            <Card>
+              <CardHeader>
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-primary-container" />
+                  <CardTitle>GST & Tax Settings</CardTitle>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <label className="flex items-start gap-2.5 p-3 rounded-lg bg-surface-canvas border border-border-default cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={gstEnabled}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setGstEnabled(checked);
+                      if (checked && registrationType === 'NONE') setRegistrationType('REGULAR');
+                    }}
+                    disabled={isSavingStore}
+                    className="mt-0.5 accent-[#24583e]"
+                  />
+                  <div className="text-body-sm">
+                    <span className="font-semibold text-on-surface block">Enable GST invoicing & tax calculation</span>
+                    <span className="text-label-sm text-muted">
+                      Off by default. Enable only if your business is GST-registered. Does not alter historical sales.
+                    </span>
+                  </div>
+                </label>
+
+                {gstEnabled && currency !== 'INR' && (
+                  <div className="p-2.5 rounded bg-[#fdf4e7] border border-[#f9e2b8] text-label-sm text-[#8a5200]">
+                    Indian GST (GSTIN, CGST/SGST/IGST) is designed for INR domestic supplies. Your store currency is currently {currency}.
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Select
+                    label="Registration Type"
+                    value={registrationType}
+                    onChange={(e) => setRegistrationType(e.target.value)}
+                    disabled={isSavingStore}
+                    options={[
+                      { value: 'NONE', label: 'Not Registered (Non-GST)' },
+                      { value: 'REGULAR', label: 'Regular Scheme (Collects GST)' },
+                      { value: 'COMPOSITION', label: 'Composition Scheme (No GST collected)' },
+                    ]}
+                  />
+
+                  <Select
+                    label="Default Pricing Mode"
+                    value={defaultPricingMode}
+                    onChange={(e) => setDefaultPricingMode(e.target.value)}
+                    disabled={isSavingStore}
+                    helperText="Products can override this individually"
+                    options={[
+                      { value: 'INCLUSIVE', label: 'Tax-Inclusive (MRP)' },
+                      { value: 'EXCLUSIVE', label: 'Tax-Exclusive (Add GST)' },
+                    ]}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Input
+                    label={gstEnabled ? 'GSTIN *' : 'GSTIN (Optional)'}
+                    placeholder="e.g. 27ABCDE1234F1Z5"
+                    value={businessGstin}
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase();
+                      setBusinessGstin(val);
+                      if (val.length >= 2 && !businessStateCode) {
+                        const prefix = val.slice(0, 2);
+                        if (INDIAN_STATE_OPTIONS.some((o) => o.value === prefix)) {
+                          setBusinessStateCode(prefix);
+                        }
+                      }
+                    }}
+                    maxLength={15}
+                    disabled={isSavingStore}
+                    className="font-mono uppercase placeholder:normal-case"
+                  />
+
+                  <Select
+                    label={gstEnabled ? 'Business State *' : 'Business State (Optional)'}
+                    value={businessStateCode}
+                    onChange={(e) => setBusinessStateCode(e.target.value)}
+                    disabled={isSavingStore}
+                    options={INDIAN_STATE_OPTIONS}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Input
+                    label="Legal Business Name (Optional)"
+                    placeholder={shopName || 'Same as store name'}
+                    value={legalBusinessName}
+                    onChange={(e) => setLegalBusinessName(e.target.value)}
+                    maxLength={150}
+                    disabled={isSavingStore}
+                    helperText="Printed on Tax Invoices (falls back to Store Name)"
+                  />
+
+                  <Input
+                    label="Suggested Default GST Rate % (Optional)"
+                    type="number"
+                    min="0"
+                    max="28"
+                    step="0.01"
+                    placeholder="Leave blank (no auto-assign)"
+                    value={defaultTaxRate}
+                    onChange={(e) => setDefaultTaxRate(e.target.value)}
+                    disabled={isSavingStore}
+                    helperText="Never auto-applied to existing products"
+                    className="tabular-nums"
+                  />
+                </div>
               </CardContent>
               <CardFooter>
                 <span className="font-body-sm text-muted">

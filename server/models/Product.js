@@ -48,6 +48,35 @@ const productSchema = new mongoose.Schema(
       required: [true, 'Selling price is required'],
       min: [0, 'Selling price cannot be negative'],
     },
+    // Optional GST classification & HSN/SAC (never auto-assigned to existing products)
+    hsnSacCode: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [8, 'HSN/SAC code cannot exceed 8 characters'],
+    },
+    taxClassification: {
+      type: String,
+      enum: {
+        values: ['NON_GST', 'TAXABLE', 'NIL_RATED', 'EXEMPT'],
+        message: '"{VALUE}" is not a valid tax classification',
+      },
+      default: 'NON_GST',
+    },
+    gstRate: {
+      type: Number,
+      default: null,
+      min: [0, 'GST rate cannot be negative'],
+      max: [28, 'GST rate cannot exceed 28%'],
+    },
+    taxPricingMode: {
+      type: String,
+      enum: {
+        values: ['INHERIT', 'EXCLUSIVE', 'INCLUSIVE'],
+        message: '"{VALUE}" is not a valid tax pricing mode',
+      },
+      default: 'INHERIT',
+    },
     lowStockThreshold: {
       type: Number,
       default: 5,

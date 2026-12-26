@@ -14,6 +14,7 @@ import Button from '../common/Button';
 import Input from '../common/Input';
 import Select from '../common/Select';
 import { useInventory } from '../../context/InventoryContext';
+import { TAX_CLASSIFICATION_OPTIONS, HSN_SAC_RE } from '../../utils/indianStates';
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
@@ -26,6 +27,10 @@ const INITIAL_FORM = {
   quantity: '0',
   costPrice: '',
   sellingPrice: '',
+  hsnSacCode: '',
+  taxClassification: 'NON_GST',
+  gstRate: '',
+  taxPricingMode: 'INHERIT',
   lowStockThreshold: '5',
   description: '',
   imageUrl: '',
@@ -109,6 +114,13 @@ export const ProductFormModal = ({
         quantity: String(initialProduct.quantity ?? 0),
         costPrice: String(initialProduct.costPrice ?? ''),
         sellingPrice: String(initialProduct.sellingPrice ?? ''),
+        hsnSacCode: initialProduct.hsnSacCode || '',
+        taxClassification: initialProduct.taxClassification || 'NON_GST',
+        gstRate:
+          initialProduct.gstRate !== null && initialProduct.gstRate !== undefined
+            ? String(initialProduct.gstRate)
+            : '',
+        taxPricingMode: initialProduct.taxPricingMode || 'INHERIT',
         lowStockThreshold: String(initialProduct.lowStockThreshold ?? 5),
         description: initialProduct.description || '',
         imageUrl: initialProduct.imageUrl || '',
@@ -292,6 +304,19 @@ export const ProductFormModal = ({
       nextErrors.sellingPrice = 'Selling price cannot be negative.';
     }
 
+    const trimmedHsn = form.hsnSacCode.trim();
+    if (trimmedHsn && !HSN_SAC_RE.test(trimmedHsn)) {
+      nextErrors.hsnSacCode = 'HSN/SAC must be 4, 6, or 8 digits.';
+    }
+    if (form.taxClassification === 'TAXABLE') {
+      const rateNum = Number(form.gstRate);
+      if (form.gstRate === '' || !Number.isFinite(rateNum) || rateNum < 0 || rateNum > 28) {
+        nextErrors.gstRate = 'Enter a GST rate between 0 and 28.';
+      } else if (Math.abs(rateNum * 100 - Math.round(rateNum * 100)) > 1e-6) {
+        nextErrors.gstRate = 'GST rate supports at most 2 decimal places.';
+      }
+    }
+
     const thresholdNum = Number(form.lowStockThreshold);
     if (form.lowStockThreshold === '' || !Number.isFinite(thresholdNum)) {
       nextErrors.lowStockThreshold = 'Enter a valid alert threshold.';
@@ -324,6 +349,15 @@ export const ProductFormModal = ({
       ...(isEditMode ? {} : { quantity: Number(form.quantity) }),
       costPrice: Number(form.costPrice),
       sellingPrice: Number(form.sellingPrice),
+      hsnSacCode: form.hsnSacCode.trim(),
+      taxClassification: form.taxClassification,
+      gstRate:
+        form.taxClassification === 'TAXABLE'
+          ? Number(form.gstRate)
+          : form.taxClassification === 'NIL_RATED'
+          ? 0
+          : null,
+      taxPricingMode: form.taxPricingMode,
       lowStockThreshold: Number(form.lowStockThreshold),
       description: form.description.trim(),
     };
@@ -747,6 +781,72 @@ export const ProductFormModal = ({
               >
                 {formatCurrency(unitMargin)}
               </span>
+            </div>
+          )}
+        </div>
+
+        <hr className="border-border-default" />
+
+        {/* GST / Tax Classification (explicit opt-in per product) */}
+        <div className="space-y-3.5">
+          <div>
+            <span className="text-label-sm font-semibold text-on-surface uppercase tracking-wider block">
+              GST & Tax Classification (Optional)
+            </span>
+            <p className="text-label-sm text-muted mt-0.5">
+              Existing products stay Non-GST until explicitly configured.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Select
+              label="Tax Classification"
+              value={form.taxClassification}
+              onChange={handleChange('taxClassification')}
+              disabled={isBusy}
+              options={TAX_CLASSIFICATION_OPTIONS}
+            />
+
+            <Input
+              label="HSN / SAC Code"
+              placeholder="e.g. 8306 or 9405"
+              value={form.hsnSacCode}
+              onChange={handleChange('hsnSacCode')}
+              error={errors.hsnSacCode}
+              maxLength={8}
+              disabled={isBusy}
+              className="font-mono tabular-nums"
+            />
+          </div>
+
+          {form.taxClassification === 'TAXABLE' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input
+                label="GST Rate (%) *"
+                type="number"
+                min="0"
+                max="28"
+                step="0.01"
+                placeholder="e.g. 5, 12, 18, 28"
+                value={form.gstRate}
+                onChange={handleChange('gstRate')}
+                error={errors.gstRate}
+                disabled={isBusy}
+                className="tabular-nums"
+                required
+              />
+
+              <Select
+                label="Pricing Mode Override"
+                value={form.taxPricingMode}
+                onChange={handleChange('taxPricingMode')}
+                disabled={isBusy}
+                options={[
+                  { value: 'INHERIT', label: `Inherit Default (${settings?.taxSettings?.defaultPricingMode || 'INCLUSIVE'})` },
+                  { value: 'INCLUSIVE', label: 'Tax-Inclusive (MRP)' },
+                  { value: 'EXCLUSIVE', label: 'Tax-Exclusive (+ GST)' },
+                ]}
+              />
             </div>
           )}
         </div>

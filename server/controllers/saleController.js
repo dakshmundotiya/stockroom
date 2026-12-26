@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
 const { Product, Sale, Customer, Counter, StockTransaction, Settings } = require('../models');
 const { runInTransaction } = require('../utils/transaction');
+const { calculateSaleTaxes } = require('../utils/tax');
+const { isValidStateCode } = require('../utils/indianStates');
 
 const PAYMENT_METHODS = Sale.PAYMENT_METHODS || ['CASH', 'UPI', 'CARD', 'OTHER'];
 const DEFAULT_PAGE = 1;
@@ -77,6 +79,21 @@ const serializeSale = (doc) => {
         unitCost: roundMoney(item.unitCost),
         lineTotal: roundMoney(item.lineTotal),
         lineCost: roundMoney(item.lineCost),
+        hsnSacCode: item.hsnSacCode || '',
+        taxClassification: item.taxClassification || null,
+        gstApplicable: item.gstApplicable !== undefined ? Boolean(item.gstApplicable) : undefined,
+        gstRate: item.gstRate !== undefined ? item.gstRate : undefined,
+        taxPricingMode: item.taxPricingMode !== undefined ? item.taxPricingMode : undefined,
+        discountAllocated: item.discountAllocated !== undefined ? roundMoney(item.discountAllocated) : undefined,
+        taxableValue: item.taxableValue !== undefined ? roundMoney(item.taxableValue) : undefined,
+        cgstRate: item.cgstRate !== undefined ? roundMoney(item.cgstRate) : undefined,
+        cgstAmount: item.cgstAmount !== undefined ? roundMoney(item.cgstAmount) : undefined,
+        sgstRate: item.sgstRate !== undefined ? roundMoney(item.sgstRate) : undefined,
+        sgstAmount: item.sgstAmount !== undefined ? roundMoney(item.sgstAmount) : undefined,
+        igstRate: item.igstRate !== undefined ? roundMoney(item.igstRate) : undefined,
+        igstAmount: item.igstAmount !== undefined ? roundMoney(item.igstAmount) : undefined,
+        totalTax: item.totalTax !== undefined ? roundMoney(item.totalTax) : undefined,
+        linePayable: item.linePayable !== undefined ? roundMoney(item.linePayable) : undefined,
       }))
     : [];
 
@@ -86,6 +103,8 @@ const serializeSale = (doc) => {
   const snapshotPhone = obj.customerSnapshot?.phone || obj.customerPhone || '';
   const snapshotEmail = obj.customerSnapshot?.email || '';
   const snapshotAddress = obj.customerSnapshot?.address || '';
+  const snapshotGstin = obj.customerSnapshot?.gstin || '';
+  const snapshotStateCode = obj.customerSnapshot?.stateCode || '';
 
   return {
     id,
@@ -97,6 +116,27 @@ const serializeSale = (doc) => {
     subtotal: roundMoney(obj.subtotal),
     discount: roundMoney(obj.discount || 0),
     total: roundMoney(obj.total),
+    taxSnapshot: obj.taxSnapshot
+      ? {
+          gstApplied: Boolean(obj.taxSnapshot.gstApplied),
+          registrationType: obj.taxSnapshot.registrationType || 'NONE',
+          businessLegalName: obj.taxSnapshot.businessLegalName || '',
+          businessGstin: obj.taxSnapshot.businessGstin || '',
+          businessStateCode: obj.taxSnapshot.businessStateCode || '',
+          businessStateName: obj.taxSnapshot.businessStateName || '',
+          placeOfSupplyStateCode: obj.taxSnapshot.placeOfSupplyStateCode || '',
+          placeOfSupplyStateName: obj.taxSnapshot.placeOfSupplyStateName || '',
+          supplyType: obj.taxSnapshot.supplyType || 'NOT_APPLICABLE',
+          customerGstin: obj.taxSnapshot.customerGstin || '',
+          customerStateCode: obj.taxSnapshot.customerStateCode || '',
+          totalTaxableValue: roundMoney(obj.taxSnapshot.totalTaxableValue || 0),
+          totalCgst: roundMoney(obj.taxSnapshot.totalCgst || 0),
+          totalSgst: roundMoney(obj.taxSnapshot.totalSgst || 0),
+          totalIgst: roundMoney(obj.taxSnapshot.totalIgst || 0),
+          totalTax: roundMoney(obj.taxSnapshot.totalTax || 0),
+          grandTotal: roundMoney(obj.taxSnapshot.grandTotal ?? obj.total),
+        }
+      : null,
     paymentMethod: obj.paymentMethod,
     paymentStatus: obj.paymentStatus || 'PAID',
     status: obj.status || 'COMPLETED',
@@ -107,6 +147,8 @@ const serializeSale = (doc) => {
       phone: snapshotPhone,
       email: snapshotEmail,
       address: snapshotAddress,
+      gstin: snapshotGstin,
+      stateCode: snapshotStateCode,
     },
     customerName: snapshotName,
     customerPhone: snapshotPhone,
@@ -179,6 +221,7 @@ const createSale = async (req, res, next) => {
       customerId: rawCustomerId = null,
       customerName: rawCustomerName = '',
       customerPhone: rawCustomerPhone = '',
+      placeOfSupplyStateCode: rawPlaceOfSupply = '',
       note: rawNote = '',
       clientRequestId: rawClientRequestId,
     } = req.body || {};
@@ -253,6 +296,16 @@ const createSale = async (req, res, next) => {
         success: false,
         error: 'InvalidCustomerId',
         message: 'Invalid customer ID format.',
+      });
+    }
+
+    const placeOfSupplyStateCode =
+      typeof rawPlaceOfSupply === 'string' ? rawPlaceOfSupply.trim() : '';
+    if (placeOfSupplyStateCode && !isValidStateCode(placeOfSupplyStateCode)) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: `Invalid place of supply state code "${placeOfSupplyStateCode}".`,
       });
     }
 
@@ -346,6 +399,10 @@ const createSale = async (req, res, next) => {
           unitCost,
           lineTotal,
           lineCost,
+          hsnSacCode: product.hsnSacCode || '',
+          taxClassification: product.taxClassification || 'NON_GST',
+          gstRate: product.gstRate !== undefined ? product.gstRate : null,
+          taxPricingMode: product.taxPricingMode || 'INHERIT',
         });
       }
 
@@ -398,6 +455,8 @@ const createSale = async (req, res, next) => {
         phone: customerPhone,
         email: '',
         address: '',
+        gstin: '',
+        stateCode: '',
       };
 
       if (requestedCustomerId) {
@@ -418,20 +477,37 @@ const createSale = async (req, res, next) => {
           phone: customerDoc.phone || '',
           email: customerDoc.email || '',
           address: customerDoc.address || '',
+          gstin: customerDoc.gstin || '',
+          stateCode: customerDoc.stateCode || '',
         };
       }
 
-      // Read authoritative store currency snapshot inside the checkout transaction
+      // Read authoritative store currency & tax settings inside the checkout transaction
       const settingsDoc = await Settings.findOne({ singletonKey: 'default' }).session(session);
       const saleCurrency = settingsDoc?.currency === 'USD' ? 'USD' : 'INR';
+      const taxSettings = settingsDoc?.taxSettings || { gstEnabled: false, registrationType: 'NONE' };
 
-      // Create immutable Sale invoice
+      // Independently compute authoritative line & invoice GST snapshots (never trust frontend tax values)
+      const taxResult = calculateSaleTaxes({
+        items: lineSnapshots,
+        discount,
+        taxSettings,
+        customerSnapshot: resolvedCustomerSnapshot,
+        placeOfSupplyStateCode,
+        fallbackShopName: settingsDoc?.shopName || 'Stockroom Boutique',
+      });
+      if (taxResult.error) {
+        throw httpError(400, taxResult.errorType || 'TaxCalculationError', taxResult.error);
+      }
+
+      // Create immutable Sale invoice (keeps existing INV-YYYYMMDD-0001 numbering)
       const salePayload = {
         invoiceNumber,
-        items: lineSnapshots,
-        subtotal,
-        discount,
-        total,
+        items: taxResult.items,
+        subtotal: taxResult.subtotal,
+        discount: taxResult.discount,
+        total: taxResult.total,
+        taxSnapshot: taxResult.taxSnapshot,
         paymentMethod,
         paymentStatus: 'PAID',
         status: 'COMPLETED',

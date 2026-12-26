@@ -61,6 +61,13 @@ export const reportService = {
     return response.data;
   },
 
+  async getGstReport(params = {}) {
+    const response = await api.get('/reports/gst', {
+      params: cleanParams({ ...params, tzOffset: getBrowserTzOffset() }),
+    });
+    return response.data;
+  },
+
   /**
    * Download filtered CSV via authenticated Axios Blob request (keeps JWT cookie HTTP-only).
    */

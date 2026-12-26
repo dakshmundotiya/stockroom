@@ -2,6 +2,65 @@ const mongoose = require('mongoose');
 const { Product, Category, StockTransaction } = require('../models');
 const cloudinaryConfig = require('../config/cloudinary');
 const { runInTransaction } = require('../utils/transaction');
+const {
+  validateHsnSac,
+  validateGstRate,
+  TAX_CLASSIFICATIONS,
+  PRODUCT_PRICING_MODES,
+} = require('../utils/tax');
+
+const validateProductTaxFields = ({
+  hsnSacCode,
+  taxClassification,
+  gstRate,
+  taxPricingMode,
+  existing = null,
+}) => {
+  const result = {};
+
+  if (hsnSacCode !== undefined) {
+    const hsnCheck = validateHsnSac(hsnSacCode);
+    if (hsnCheck.error) return { error: hsnCheck.error };
+    result.hsnSacCode = hsnCheck.value;
+  }
+
+  let effectiveClass = existing?.taxClassification || 'NON_GST';
+  if (taxClassification !== undefined) {
+    const normClass = String(taxClassification || '').trim().toUpperCase();
+    if (!TAX_CLASSIFICATIONS.includes(normClass)) {
+      return {
+        error: `Tax classification must be one of: ${TAX_CLASSIFICATIONS.join(', ')}.`,
+      };
+    }
+    effectiveClass = normClass;
+    result.taxClassification = normClass;
+  }
+
+  if (taxPricingMode !== undefined) {
+    const normMode = String(taxPricingMode || '').trim().toUpperCase();
+    if (!PRODUCT_PRICING_MODES.includes(normMode)) {
+      return {
+        error: `Tax pricing mode must be one of: ${PRODUCT_PRICING_MODES.join(', ')}.`,
+      };
+    }
+    result.taxPricingMode = normMode;
+  }
+
+  if (effectiveClass === 'TAXABLE') {
+    const rateInput = gstRate !== undefined ? gstRate : existing?.gstRate;
+    const rateCheck = validateGstRate(rateInput, { required: true });
+    if (rateCheck.error) return { error: rateCheck.error };
+    result.gstRate = rateCheck.value;
+  } else if (effectiveClass === 'NIL_RATED') {
+    // Nil-rated supply explicitly has 0% rate
+    result.gstRate = 0;
+  } else if (taxClassification !== undefined || gstRate !== undefined) {
+    // EXEMPT and NON_GST carry no numeric tax rate
+    result.gstRate = null;
+  }
+
+  return { value: result };
+};
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -156,6 +215,10 @@ const serializeProduct = (doc) => {
     quantity: obj.quantity,
     costPrice: obj.costPrice,
     sellingPrice: obj.sellingPrice,
+    hsnSacCode: obj.hsnSacCode || '',
+    taxClassification: obj.taxClassification || 'NON_GST',
+    gstRate: obj.gstRate !== undefined ? obj.gstRate : null,
+    taxPricingMode: obj.taxPricingMode || 'INHERIT',
     lowStockThreshold: obj.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD,
     description: obj.description || '',
     imageUrl: obj.imageUrl || null,
@@ -366,6 +429,10 @@ const createProduct = async (req, res, next) => {
       quantity,
       costPrice,
       sellingPrice,
+      hsnSacCode,
+      taxClassification,
+      gstRate,
+      taxPricingMode,
       lowStockThreshold,
       description,
       imageUrl,
@@ -492,12 +559,23 @@ const createProduct = async (req, res, next) => {
       }
     }
 
+    const taxResult = validateProductTaxFields({
+      hsnSacCode,
+      taxClassification,
+      gstRate,
+      taxPricingMode,
+    });
+    if (taxResult.error) {
+      return res.status(400).json({ success: false, error: 'ValidationError', message: taxResult.error });
+    }
+
     const payload = {
       name: trimmedName,
       category: validCategory.name,
       quantity: qtyResult.value,
       costPrice: costResult.value,
       sellingPrice: sellResult.value,
+      ...taxResult.value,
       lowStockThreshold: thresholdResult.value,
       description: cleanDescription,
       imageUrl: cleanImageUrl,
@@ -591,6 +669,10 @@ const updateProduct = async (req, res, next) => {
       quantity,
       costPrice,
       sellingPrice,
+      hsnSacCode,
+      taxClassification,
+      gstRate,
+      taxPricingMode,
       lowStockThreshold,
       description,
       imageUrl,
@@ -740,6 +822,30 @@ const updateProduct = async (req, res, next) => {
         error: 'ProductArchived',
         message: `Cannot edit archived product "${existingProduct.name}".`,
       });
+    }
+
+    // Validate optional GST classification & HSN fields against current product state
+    if (
+      hsnSacCode !== undefined ||
+      taxClassification !== undefined ||
+      gstRate !== undefined ||
+      taxPricingMode !== undefined
+    ) {
+      const taxResult = validateProductTaxFields({
+        hsnSacCode,
+        taxClassification,
+        gstRate,
+        taxPricingMode,
+        existing: existingProduct,
+      });
+      if (taxResult.error) {
+        return res.status(400).json({
+          success: false,
+          error: 'ValidationError',
+          message: taxResult.error,
+        });
+      }
+      Object.assign(setUpdates, taxResult.value);
     }
 
     // Prevent direct quantity edits; all subsequent stock changes must go through Stock Adjustments

@@ -15,6 +15,7 @@ import {
   Users,
   Wallet,
   AlertTriangle,
+  FileText,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -36,6 +37,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '.
 import { useToast } from '../context/ToastContext';
 import { useInventory } from '../context/InventoryContext';
 import { formatCurrency as formatMoney } from '../utils/currency';
+import { TAX_CLASSIFICATION_LABELS } from '../utils/indianStates';
 import reportService from '../services/reportService';
 import expenseService, { EXPENSE_PAYMENT_LABELS } from '../services/expenseService';
 import categoryService from '../services/categoryService';
@@ -46,8 +48,15 @@ const TABS = [
   { id: 'best-sellers', label: 'Best Sellers', icon: Award },
   { id: 'customers', label: 'Customers', icon: Users },
   { id: 'profit', label: 'Profit & Expenses', icon: Wallet },
+  { id: 'gst', label: 'GST / Tax', icon: FileText },
   { id: 'inventory', label: 'Inventory', icon: Package },
   { id: 'movements', label: 'Stock Movements', icon: ArrowLeftRight },
+];
+
+const SUPPLY_TYPE_OPTIONS = [
+  { value: 'all', label: 'All Supplies' },
+  { value: 'INTRA_STATE', label: 'Intra-State (CGST+SGST)' },
+  { value: 'INTER_STATE', label: 'Inter-State (IGST)' },
 ];
 
 const CUSTOMER_SORT_OPTIONS = [
@@ -213,6 +222,10 @@ export const ReportsPage = () => {
   const [profitExpPage, setProfitExpPage] = useState(1);
   const [profitExpPagination, setProfitExpPagination] = useState({ total: 0, page: 1, limit: 15, totalPages: 1, hasNextPage: false, hasPrevPage: false });
 
+  // Tab 7: GST / Tax
+  const [gstSupplyType, setGstSupplyType] = useState('all');
+  const [gstReport, setGstReport] = useState(null);
+
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
 
@@ -327,6 +340,13 @@ export const ReportsPage = () => {
         setProfitReport(pRes?.data || null);
         setProfitExpenses(Array.isArray(eRes?.data) ? eRes.data : []);
         if (eRes?.pagination) setProfitExpPagination(eRes.pagination);
+      } else if (activeTab === 'gst') {
+        const res = await reportService.getGstReport({
+          startDate,
+          endDate,
+          supplyType: gstSupplyType,
+        });
+        setGstReport(res?.data || null);
       }
     } catch (err) {
       const msg = err.response?.data?.message || err.message || 'Failed to load report data.';
@@ -356,6 +376,7 @@ export const ReportsPage = () => {
     custPage,
     profitGroupBy,
     profitExpPage,
+    gstSupplyType,
     addToast,
   ]);
 
@@ -365,7 +386,7 @@ export const ReportsPage = () => {
 
   const handleExport = async (dataset) => {
     if (exportingDataset) return;
-    if ((dataset === 'sales' || dataset === 'transactions' || dataset === 'customers' || dataset === 'expenses' || dataset === 'profit-summary') && dateRangeInvalid) {
+    if ((dataset === 'sales' || dataset === 'transactions' || dataset === 'customers' || dataset === 'expenses' || dataset === 'profit-summary' || dataset === 'gst-invoices' || dataset === 'gst-hsn') && dateRangeInvalid) {
       addToast({ type: 'error', title: 'Invalid Date Range', message: 'Start date cannot be later than end date.' });
       return;
     }
@@ -401,6 +422,8 @@ export const ReportsPage = () => {
         params = { startDate, endDate };
       } else if (dataset === 'profit-summary') {
         params = { startDate, endDate, groupBy: profitGroupBy };
+      } else if (dataset === 'gst-invoices' || dataset === 'gst-hsn') {
+        params = { startDate, endDate };
       }
 
       const filename = await reportService.downloadCsv(dataset, params);
@@ -1639,6 +1662,238 @@ export const ReportsPage = () => {
                     )}
                   </CardContent>
                 </Card>
+              )}
+            </>
+          ) : null}
+        </div>
+      )}
+
+      {/* TAB 7: GST / TAX (Operational summary only — not statutory filing-ready) */}
+      {activeTab === 'gst' && (
+        <div className="space-y-4">
+          <Card className="p-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="w-full sm:w-56 shrink-0">
+                <Select
+                  value={gstSupplyType}
+                  onChange={(e) => setGstSupplyType(e.target.value)}
+                  options={SUPPLY_TYPE_OPTIONS}
+                  aria-label="Filter GST supply type"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  iconLeft={Download}
+                  isLoading={exportingDataset === 'gst-hsn'}
+                  disabled={Boolean(exportingDataset) || dateRangeInvalid}
+                  onClick={() => handleExport('gst-hsn')}
+                >
+                  Export HSN CSV
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  iconLeft={Download}
+                  isLoading={exportingDataset === 'gst-invoices'}
+                  disabled={Boolean(exportingDataset) || dateRangeInvalid}
+                  onClick={() => handleExport('gst-invoices')}
+                >
+                  Export GST Invoices CSV
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          {isLoading ? (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              {Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} />)}
+            </div>
+          ) : gstReport ? (
+            <>
+              <div className="p-3 rounded-lg bg-surface-canvas border border-border-default text-label-sm text-on-surface-variant">
+                {gstReport.disclaimer}
+              </div>
+
+              {gstReport.byCurrency.length === 0 ? (
+                <EmptyState
+                  icon={FileText}
+                  title="No GST-charged invoices in this period"
+                  description="Only completed sales with GST applied appear in the tax summary. Non-GST, Composition, and legacy invoices are listed separately below."
+                />
+              ) : (
+                gstReport.byCurrency.map((group) => (
+                  <div key={group.currency} className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Badge variant="primary" size="sm">{group.currency}</Badge>
+                      <span className="text-body-sm font-medium text-on-surface">
+                        {group.invoiceCount} GST {group.invoiceCount === 1 ? 'invoice' : 'invoices'} ({group.b2bCount} B2B • {group.b2cCount} B2C)
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
+                      <Card className="p-4">
+                        <span className="text-label-sm uppercase tracking-wider text-muted font-medium">Taxable Value</span>
+                        <p className="text-headline-sm font-semibold text-on-surface tabular-nums mt-1.5">
+                          {formatMoney(group.totalTaxableValue, group.currency)}
+                        </p>
+                      </Card>
+                      <Card className="p-4">
+                        <span className="text-label-sm uppercase tracking-wider text-muted font-medium">CGST</span>
+                        <p className="text-headline-sm font-semibold text-on-surface tabular-nums mt-1.5">
+                          {formatMoney(group.totalCgst, group.currency)}
+                        </p>
+                      </Card>
+                      <Card className="p-4">
+                        <span className="text-label-sm uppercase tracking-wider text-muted font-medium">SGST</span>
+                        <p className="text-headline-sm font-semibold text-on-surface tabular-nums mt-1.5">
+                          {formatMoney(group.totalSgst, group.currency)}
+                        </p>
+                      </Card>
+                      <Card className="p-4">
+                        <span className="text-label-sm uppercase tracking-wider text-muted font-medium">IGST</span>
+                        <p className="text-headline-sm font-semibold text-on-surface tabular-nums mt-1.5">
+                          {formatMoney(group.totalIgst, group.currency)}
+                        </p>
+                      </Card>
+                      <Card className="p-4 col-span-2 lg:col-span-1">
+                        <span className="text-label-sm uppercase tracking-wider text-muted font-medium">Total Tax</span>
+                        <p className="text-headline-sm font-semibold text-primary-container tabular-nums mt-1.5">
+                          {formatMoney(group.totalTax, group.currency)}
+                        </p>
+                        <p className="text-label-sm text-muted tabular-nums mt-0.5">
+                          Invoice Total: {formatMoney(group.totalInvoiceValue, group.currency)}
+                        </p>
+                      </Card>
+                    </div>
+                  </div>
+                ))
+              )}
+
+              {/* Rate-wise Breakdown */}
+              {gstReport.rateSummary.length > 0 && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Tax Breakdown by Rate & Classification</CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <Table>
+                      <TableHeader>
+                        <TableRow density="compact">
+                          <TableHead className="px-3">Currency</TableHead>
+                          <TableHead className="px-2.5">Classification</TableHead>
+                          <TableHead align="right" className="px-2">Rate %</TableHead>
+                          <TableHead align="right" className="px-2">Units</TableHead>
+                          <TableHead align="right" className="px-2.5">Taxable</TableHead>
+                          <TableHead align="right" className="px-2">CGST</TableHead>
+                          <TableHead align="right" className="px-2">SGST</TableHead>
+                          <TableHead align="right" className="px-2">IGST</TableHead>
+                          <TableHead align="right" className="px-3">Total Tax</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {gstReport.rateSummary.map((r, i) => (
+                          <TableRow key={`${r.currency}-${r.taxClassification}-${r.gstRate}-${i}`}>
+                            <TableCell className="px-3"><Badge variant="neutral" size="sm">{r.currency}</Badge></TableCell>
+                            <TableCell className="px-2.5 text-body-sm">
+                              {TAX_CLASSIFICATION_LABELS[r.taxClassification] || r.taxClassification}
+                            </TableCell>
+                            <TableCell align="right" tabular className="px-2">{r.gstRate}%</TableCell>
+                            <TableCell align="right" tabular className="px-2 text-on-surface-variant">{r.unitsSold}</TableCell>
+                            <TableCell align="right" tabular className="px-2.5 font-medium">{formatMoney(r.taxableValue, r.currency)}</TableCell>
+                            <TableCell align="right" tabular className="px-2 text-on-surface-variant">{formatMoney(r.cgstAmount, r.currency)}</TableCell>
+                            <TableCell align="right" tabular className="px-2 text-on-surface-variant">{formatMoney(r.sgstAmount, r.currency)}</TableCell>
+                            <TableCell align="right" tabular className="px-2 text-on-surface-variant">{formatMoney(r.igstAmount, r.currency)}</TableCell>
+                            <TableCell align="right" tabular className="px-3 font-semibold text-primary-container">{formatMoney(r.totalTax, r.currency)}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* HSN/SAC Summary */}
+              {gstReport.hsnSummary.length > 0 && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle>HSN / SAC Summary</CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <Table>
+                      <TableHeader>
+                        <TableRow density="compact">
+                          <TableHead className="px-3">HSN/SAC</TableHead>
+                          <TableHead className="px-2.5">Class</TableHead>
+                          <TableHead align="right" className="px-2">Rate %</TableHead>
+                          <TableHead align="right" className="px-2">Units</TableHead>
+                          <TableHead align="right" className="px-2.5">Taxable</TableHead>
+                          <TableHead align="right" className="px-3">Total Tax</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {gstReport.hsnSummary.map((r, i) => (
+                          <TableRow key={`${r.currency}-${r.hsnSacCode}-${r.gstRate}-${i}`}>
+                            <TableCell className="px-3 font-mono text-body-sm">{r.hsnSacCode || 'UNASSIGNED'}</TableCell>
+                            <TableCell className="px-2.5 text-body-sm">{TAX_CLASSIFICATION_LABELS[r.taxClassification] || r.taxClassification}</TableCell>
+                            <TableCell align="right" tabular className="px-2">{r.gstRate}%</TableCell>
+                            <TableCell align="right" tabular className="px-2 text-on-surface-variant">{r.unitsSold}</TableCell>
+                            <TableCell align="right" tabular className="px-2.5">{formatMoney(r.taxableValue, r.currency)}</TableCell>
+                            <TableCell align="right" tabular className="px-3 font-semibold text-primary-container">{formatMoney(r.totalTax, r.currency)}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Separate Non-GST / Composition & Legacy Sales Reconciliation */}
+              {(gstReport.nonGstSales.length > 0 || gstReport.legacyUnspecifiedSales.length > 0) && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {gstReport.nonGstSales.length > 0 && (
+                    <Card className="p-4 space-y-2">
+                      <h3 className="text-body-sm font-semibold text-on-surface">
+                        Non-GST & Composition Sales (No GST Collected)
+                      </h3>
+                      <div className="space-y-1 text-body-sm text-on-surface-variant">
+                        {gstReport.nonGstSales.map((row, idx) => (
+                          <div key={idx} className="flex items-center justify-between gap-2 tabular-nums">
+                            <span>
+                              {row.registrationType === 'COMPOSITION' ? 'Composition' : 'Non-GST'} ({row.currency}) — {row.invoiceCount} sales
+                            </span>
+                            <strong className="text-on-surface">{formatMoney(row.totalValue, row.currency)}</strong>
+                          </div>
+                        ))}
+                      </div>
+                    </Card>
+                  )}
+
+                  {gstReport.legacyUnspecifiedSales.length > 0 && (
+                    <Card className="p-4 space-y-2">
+                      <h3 className="text-body-sm font-semibold text-on-surface">
+                        Legacy Pre-Phase-19 Sales (Tax Not Recorded)
+                      </h3>
+                      <p className="text-label-sm text-muted">
+                        Excluded from GST totals — historical tax is never inferred from current settings.
+                      </p>
+                      <div className="space-y-1 text-body-sm text-on-surface-variant">
+                        {gstReport.legacyUnspecifiedSales.map((row, idx) => (
+                          <div key={idx} className="flex items-center justify-between gap-2 tabular-nums">
+                            <span>
+                              {row.currency} — {row.invoiceCount} sales
+                            </span>
+                            <strong className="text-on-surface">
+                              {row.currency === 'UNSPECIFIED' ? formatNumber(row.totalValue) : formatMoney(row.totalValue, row.currency)}
+                            </strong>
+                          </div>
+                        ))}
+                      </div>
+                    </Card>
+                  )}
+                </div>
               )}
             </>
           ) : null}

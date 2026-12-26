@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 const { Customer, Sale } = require('../models');
 const { serializeSale } = require('./saleController');
 const { parseDateRange } = require('../utils/dateRange');
+const { validateGstin } = require('../utils/tax');
+const { isValidStateCode } = require('../utils/indianStates');
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -51,6 +53,8 @@ const serializeCustomer = (doc, stats = null) => {
     phoneNormalized: obj.phoneNormalized || '',
     email: obj.email || '',
     address: obj.address || '',
+    gstin: obj.gstin || '',
+    stateCode: obj.stateCode || '',
     notes: obj.notes || '',
     isArchived: Boolean(obj.isArchived),
     archivedAt: obj.archivedAt || null,
@@ -66,7 +70,7 @@ const serializeCustomer = (doc, stats = null) => {
 
 const validateCustomerFields = (body = {}, { isUpdate = false } = {}) => {
   const updates = {};
-  const { name, phone, email, address, notes } = body;
+  const { name, phone, email, address, gstin, stateCode, notes } = body;
 
   if (!isUpdate || name !== undefined) {
     if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100) {
@@ -102,6 +106,35 @@ const validateCustomerFields = (body = {}, { isUpdate = false } = {}) => {
     const clean = address ? address.trim() : '';
     if (clean.length > 300) return { error: 'Address cannot exceed 300 characters.' };
     updates.address = clean;
+  }
+
+  if (gstin !== undefined) {
+    if (gstin !== null && typeof gstin !== 'string') {
+      return { error: 'Customer GSTIN must be a string.' };
+    }
+    const gstinCheck = validateGstin(gstin);
+    if (gstinCheck.error) return { error: gstinCheck.error };
+    updates.gstin = gstinCheck.value;
+    if (updates.gstin && stateCode === undefined) {
+      updates.stateCode = gstinCheck.stateCode;
+    }
+  }
+
+  if (stateCode !== undefined) {
+    if (stateCode !== null && typeof stateCode !== 'string') {
+      return { error: 'State code must be a string.' };
+    }
+    const cleanState = stateCode ? stateCode.trim() : '';
+    if (cleanState && !isValidStateCode(cleanState)) {
+      return { error: `Invalid Indian state code "${cleanState}".` };
+    }
+    updates.stateCode = cleanState;
+  }
+
+  if (updates.gstin && updates.stateCode && updates.gstin.slice(0, 2) !== updates.stateCode) {
+    return {
+      error: `Customer state code (${updates.stateCode}) does not match GSTIN prefix (${updates.gstin.slice(0, 2)}).`,
+    };
   }
 
   if (notes !== undefined) {
