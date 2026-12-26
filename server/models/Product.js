@@ -27,6 +27,24 @@ const productSchema = new mongoose.Schema(
       set: (val) => (val && typeof val === 'string' && val.trim() !== '' ? val.trim().toUpperCase() : undefined),
       default: undefined,
     },
+    // Optional barcode (independent from SKU). Internal 200-series EAN-13 codes are
+    // strictly for in-store identification, not globally assigned GS1 manufacturer codes.
+    barcode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      set: (val) => (val && typeof val === 'string' && val.trim() !== '' ? val.trim().toUpperCase() : undefined),
+      default: undefined,
+      maxlength: [48, 'Barcode cannot exceed 48 characters'],
+    },
+    barcodeFormat: {
+      type: String,
+      enum: {
+        values: ['EAN13', 'CODE128', null],
+        message: '"{VALUE}" is not a valid barcode format',
+      },
+      default: null,
+    },
     quantity: {
       type: Number,
       required: [true, 'Product quantity is required'],
@@ -158,6 +176,12 @@ productSchema.index({ category: 1, quantity: 1 });
 
 // 3. Sparse unique index for optional SKU field (skips undefined / omitted SKUs)
 productSchema.index({ sku: 1 }, { unique: true, sparse: true });
+
+// 3b. Partial unique index for optional barcode field (safer than sparse against accidental null writes)
+productSchema.index(
+  { barcode: 1 },
+  { unique: true, partialFilterExpression: { barcode: { $type: 'string' } } }
+);
 
 // 4. Chronological indexing for recently added products
 productSchema.index({ createdAt: -1 });

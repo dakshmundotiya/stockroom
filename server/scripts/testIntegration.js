@@ -266,8 +266,9 @@ async function runIntegrationTests() {
     assert(
       capturedFilter.isArchived === true &&
         Array.isArray(capturedFilter.$or) &&
-        capturedFilter.$or.length === 3,
-      'GET /api/products?archivedOnly=true filters archived products and searches name/sku/category'
+        capturedFilter.$or.length === 4 &&
+        ['name', 'sku', 'barcode', 'category'].every((k) => capturedFilter.$or.some((c) => Boolean(c[k]))),
+      'GET /api/products?archivedOnly=true filters archived products and searches name/sku/barcode/category'
     );
 
     const badRestoreId = createMockRes();

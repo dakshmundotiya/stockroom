@@ -17,6 +17,7 @@ import {
   CreditCard,
   Wallet,
   X,
+  ScanBarcode,
 } from 'lucide-react';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
@@ -31,6 +32,7 @@ import CustomerPicker from '../components/pos/CustomerPicker';
 import CustomerFormModal from '../components/customers/CustomerFormModal';
 import { useToast } from '../context/ToastContext';
 import { useInventory } from '../context/InventoryContext';
+import { useBarcodeScanner } from '../hooks/useBarcodeScanner';
 import productService from '../services/productService';
 import categoryService from '../services/categoryService';
 import saleService, {
@@ -85,7 +87,9 @@ export const PosPage = () => {
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
+  const [isScanningLookup, setIsScanningLookup] = useState(false);
   const debounceRef = useRef(null);
+  const scanLockRef = useRef({ code: '', at: 0 });
 
   // Cart & checkout state
   const [cart, setCart] = useState([]);
@@ -250,6 +254,135 @@ export const PosPage = () => {
         },
       ];
     });
+  };
+
+  const handleBarcodeScan = useCallback(
+    async (rawCode) => {
+      const code = String(rawCode || '').trim();
+      if (!code) return;
+
+      const now = Date.now();
+      if (scanLockRef.current.code === code.toUpperCase() && now - scanLockRef.current.at < 300) {
+        return; // Guard against accidental duplicate scanner triggers
+      }
+      scanLockRef.current = { code: code.toUpperCase(), at: now };
+
+      try {
+        setIsScanningLookup(true);
+        const res = await productService.lookupByBarcode(code);
+        const product = res?.data;
+        const scanStatus = res?.scanStatus;
+
+        if (!product) {
+          addToast({
+            type: 'error',
+            title: 'Barcode Not Found',
+            message: `No product found for code "${code}".`,
+          });
+          return;
+        }
+
+        if (scanStatus === 'ARCHIVED' || product.isArchived) {
+          addToast({
+            type: 'error',
+            title: 'Product Archived',
+            message: `"${product.name}" is archived and cannot be added to a sale.`,
+          });
+          return;
+        }
+
+        if (scanStatus === 'OUT_OF_STOCK' || (product.quantity ?? 0) <= 0) {
+          addToast({
+            type: 'warning',
+            title: 'Out of Stock',
+            message: `"${product.name}" is currently out of stock.`,
+          });
+          return;
+        }
+
+        // Reuse existing cart state shape so discount, customer, payment, note & GST preview stay untouched
+        setCheckoutError('');
+        let addedAction = 'added';
+        let limitHit = false;
+        setCart((prev) => {
+          const existing = prev.find((i) => i.productId === product.id);
+          if (existing) {
+            if (existing.quantity >= product.quantity) {
+              limitHit = true;
+              return prev;
+            }
+            addedAction = 'incremented';
+            return prev.map((i) =>
+              i.productId === product.id
+                ? { ...i, quantity: i.quantity + 1, maxStock: product.quantity }
+                : i
+            );
+          }
+          return [
+            ...prev,
+            {
+              productId: product.id,
+              name: product.name,
+              sku: product.sku || null,
+              unitPrice: product.sellingPrice,
+              maxStock: product.quantity,
+              quantity: 1,
+              hsnSacCode: product.hsnSacCode || '',
+              taxClassification: product.taxClassification || 'NON_GST',
+              gstRate: product.gstRate ?? null,
+              taxPricingMode: product.taxPricingMode || 'INHERIT',
+            },
+          ];
+        });
+
+        if (limitHit) {
+          addToast({
+            type: 'warning',
+            title: 'Stock Limit Reached',
+            message: `Only ${product.quantity} ${product.quantity === 1 ? 'unit' : 'units'} of "${product.name}" available.`,
+          });
+        } else {
+          addToast({
+            type: 'success',
+            title: addedAction === 'incremented' ? 'Quantity Updated' : 'Item Scanned',
+            message: `${product.name}${product.barcode ? ` (${product.barcode})` : ''}`,
+          });
+        }
+      } catch (err) {
+        if (err.response?.status === 404) {
+          addToast({
+            type: 'error',
+            title: 'Unknown Barcode',
+            message: `No product found for code "${code}".`,
+          });
+        } else {
+          addToast({
+            type: 'error',
+            title: 'Scan Lookup Failed',
+            message: err.response?.data?.message || 'Could not look up scanned barcode.',
+          });
+        }
+      } finally {
+        setIsScanningLookup(false);
+      }
+    },
+    [addToast]
+  );
+
+  useBarcodeScanner({
+    onScan: handleBarcodeScan,
+    enabled: !isConfirmOpen && !isNewCustomerOpen && !completedSale,
+  });
+
+  const handleSearchKeyDown = (e) => {
+    if (e.key === 'Enter' && searchInput.trim()) {
+      e.preventDefault();
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      const code = searchInput.trim();
+      setSearchInput('');
+      setDebouncedSearch('');
+      handleBarcodeScan(code);
+    }
   };
 
   const handleStepQty = (productId, delta) => {
@@ -417,11 +550,13 @@ export const PosPage = () => {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2 relative">
                 <Input
-                  placeholder="Search products by name or SKU…"
+                  placeholder="Scan barcode or search name / SKU…"
                   iconLeft={Search}
                   value={searchInput}
                   onChange={handleSearchChange}
-                  aria-label="Search POS products"
+                  onKeyDown={handleSearchKeyDown}
+                  data-barcode-input="true"
+                  aria-label="Search or scan POS products"
                 />
                 {searchInput && (
                   <button
@@ -444,6 +579,14 @@ export const PosPage = () => {
                 options={categoryOptions}
                 aria-label="Filter by category"
               />
+            </div>
+            <div className="mt-2 flex items-center gap-1.5 text-[11px] text-muted">
+              <ScanBarcode className="w-3.5 h-3.5 text-primary-container" />
+              <span>
+                {isScanningLookup
+                  ? 'Looking up scanned barcode…'
+                  : 'USB/Bluetooth scanner ready — scan any barcode anywhere on POS to add to cart.'}
+              </span>
             </div>
           </Card>
 

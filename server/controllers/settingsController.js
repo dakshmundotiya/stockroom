@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { Settings, User, Sale } = require('../models');
 const { validateTaxSettings } = require('../utils/tax');
+const { DEFAULT_BARCODE_SETTINGS, validateBarcodeSettings } = require('../utils/barcode');
 
 const DEFAULT_TAX_SETTINGS = {
   gstEnabled: false,
@@ -21,6 +22,7 @@ const DEFAULT_SETTINGS = {
   defaultLowStockThreshold: 5,
   defaultProductView: 'table',
   taxSettings: DEFAULT_TAX_SETTINGS,
+  barcodeSettings: DEFAULT_BARCODE_SETTINGS,
 };
 
 const VALID_CURRENCIES = ['INR', 'USD'];
@@ -49,8 +51,32 @@ const serializeTaxSettings = (tax) => ({
   defaultTaxRate: tax?.defaultTaxRate !== undefined ? tax.defaultTaxRate : null,
 });
 
+const serializeBarcodeSettings = (bc) => ({
+  defaultFormat: bc?.defaultFormat || DEFAULT_BARCODE_SETTINGS.defaultFormat,
+  defaultLabelSize: bc?.defaultLabelSize || DEFAULT_BARCODE_SETTINGS.defaultLabelSize,
+  showQrOnLabels:
+    bc?.showQrOnLabels !== undefined
+      ? Boolean(bc.showQrOnLabels)
+      : DEFAULT_BARCODE_SETTINGS.showQrOnLabels,
+  showSkuOnLabels:
+    bc?.showSkuOnLabels !== undefined
+      ? Boolean(bc.showSkuOnLabels)
+      : DEFAULT_BARCODE_SETTINGS.showSkuOnLabels,
+  showPriceOnLabels:
+    bc?.showPriceOnLabels !== undefined
+      ? Boolean(bc.showPriceOnLabels)
+      : DEFAULT_BARCODE_SETTINGS.showPriceOnLabels,
+});
+
 const serializeSettings = (doc) => {
-  if (!doc) return { ...DEFAULT_SETTINGS, taxSettings: { ...DEFAULT_TAX_SETTINGS }, updatedAt: null };
+  if (!doc) {
+    return {
+      ...DEFAULT_SETTINGS,
+      taxSettings: { ...DEFAULT_TAX_SETTINGS },
+      barcodeSettings: { ...DEFAULT_BARCODE_SETTINGS },
+      updatedAt: null,
+    };
+  }
   return {
     shopName: doc.shopName || DEFAULT_SETTINGS.shopName,
     storeAddress: doc.storeAddress || '',
@@ -58,6 +84,7 @@ const serializeSettings = (doc) => {
     defaultLowStockThreshold: doc.defaultLowStockThreshold ?? DEFAULT_SETTINGS.defaultLowStockThreshold,
     defaultProductView: doc.defaultProductView || DEFAULT_SETTINGS.defaultProductView,
     taxSettings: serializeTaxSettings(doc.taxSettings),
+    barcodeSettings: serializeBarcodeSettings(doc.barcodeSettings),
     updatedAt: doc.updatedAt || null,
   };
 };
@@ -92,6 +119,7 @@ const updateSettings = async (req, res, next) => {
       defaultLowStockThreshold,
       defaultProductView,
       taxSettings,
+      barcodeSettings,
     } = req.body || {};
 
     const updates = {};
@@ -165,8 +193,31 @@ const updateSettings = async (req, res, next) => {
     if (!ensureDbConnected(res)) return;
 
     let existingSettings = null;
-    if (updates.currency !== undefined || taxSettings !== undefined) {
+    if (updates.currency !== undefined || taxSettings !== undefined || barcodeSettings !== undefined) {
       existingSettings = await Settings.findOne({ singletonKey: 'default' });
+    }
+
+    // Validate barcode & label printing preferences
+    if (barcodeSettings !== undefined) {
+      if (!barcodeSettings || typeof barcodeSettings !== 'object' || Array.isArray(barcodeSettings)) {
+        return res.status(400).json({
+          success: false,
+          error: 'ValidationError',
+          message: 'barcodeSettings must be an object.',
+        });
+      }
+      const bcCheck = validateBarcodeSettings(
+        barcodeSettings,
+        existingSettings?.barcodeSettings || DEFAULT_BARCODE_SETTINGS
+      );
+      if (bcCheck.error) {
+        return res.status(400).json({
+          success: false,
+          error: 'InvalidBarcodeSettings',
+          message: bcCheck.error,
+        });
+      }
+      updates.barcodeSettings = bcCheck.value;
     }
 
     // Validate & enforce pre-enable requirements for GST business settings

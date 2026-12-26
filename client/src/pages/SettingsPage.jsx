@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Store, Sliders, Shield, Save, AlertCircle, RotateCw, FileText } from 'lucide-react';
+import { Store, Sliders, Shield, Save, AlertCircle, RotateCw, FileText, ScanBarcode } from 'lucide-react';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import Select from '../components/common/Select';
@@ -10,6 +10,7 @@ import { useAuth } from '../context/AuthContext';
 import { useInventory } from '../context/InventoryContext';
 import settingsService from '../services/settingsService';
 import { INDIAN_STATE_OPTIONS, GSTIN_RE } from '../utils/indianStates';
+import { BARCODE_FORMAT_OPTIONS, LABEL_SIZE_OPTIONS } from '../utils/barcodeLabels';
 
 export const SettingsPage = () => {
   const { addToast } = useToast();
@@ -32,6 +33,11 @@ export const SettingsPage = () => {
   const [businessStateCode, setBusinessStateCode] = useState('');
   const [defaultPricingMode, setDefaultPricingMode] = useState('INCLUSIVE');
   const [defaultTaxRate, setDefaultTaxRate] = useState('');
+  const [barcodeFormat, setBarcodeFormat] = useState('EAN13');
+  const [defaultLabelSize, setDefaultLabelSize] = useState('A4_24');
+  const [showQrOnLabels, setShowQrOnLabels] = useState(false);
+  const [showSkuOnLabels, setShowSkuOnLabels] = useState(true);
+  const [showPriceOnLabels, setShowPriceOnLabels] = useState(true);
   const [isSavingStore, setIsSavingStore] = useState(false);
   const [storeError, setStoreError] = useState('');
 
@@ -64,6 +70,12 @@ export const SettingsPage = () => {
         setDefaultTaxRate(
           tax.defaultTaxRate !== null && tax.defaultTaxRate !== undefined ? String(tax.defaultTaxRate) : ''
         );
+        const bc = res.data.barcodeSettings || {};
+        setBarcodeFormat(bc.defaultFormat || 'EAN13');
+        setDefaultLabelSize(bc.defaultLabelSize || 'A4_24');
+        setShowQrOnLabels(Boolean(bc.showQrOnLabels));
+        setShowSkuOnLabels(bc.showSkuOnLabels !== undefined ? Boolean(bc.showSkuOnLabels) : true);
+        setShowPriceOnLabels(bc.showPriceOnLabels !== undefined ? Boolean(bc.showPriceOnLabels) : true);
         setGlobalSettings(res.data);
       }
     } catch (err) {
@@ -144,6 +156,13 @@ export const SettingsPage = () => {
           businessStateCode,
           defaultPricingMode,
           defaultTaxRate: parsedDefaultTax,
+        },
+        barcodeSettings: {
+          defaultFormat: barcodeFormat,
+          defaultLabelSize,
+          showQrOnLabels,
+          showSkuOnLabels,
+          showPriceOnLabels,
         },
       });
       if (res?.data) {
@@ -473,6 +492,71 @@ export const SettingsPage = () => {
                     className="tabular-nums"
                   />
                 </div>
+              </CardContent>
+            </Card>
+
+            {/* Barcode & Label Printing Settings */}
+            <Card>
+              <CardHeader>
+                <div className="flex items-center gap-2">
+                  <ScanBarcode className="w-4 h-4 text-primary-container" />
+                  <CardTitle>Barcode & Label Preferences</CardTitle>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Select
+                    label="Default Barcode Format"
+                    value={barcodeFormat}
+                    onChange={(e) => setBarcodeFormat(e.target.value)}
+                    disabled={isSavingStore}
+                    options={BARCODE_FORMAT_OPTIONS}
+                  />
+                  <Select
+                    label="Default Label Sheet / Roll"
+                    value={defaultLabelSize}
+                    onChange={(e) => setDefaultLabelSize(e.target.value)}
+                    disabled={isSavingStore}
+                    options={LABEL_SIZE_OPTIONS}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg bg-surface-canvas border border-border-default cursor-pointer text-body-sm">
+                    <input
+                      type="checkbox"
+                      checked={showSkuOnLabels}
+                      onChange={(e) => setShowSkuOnLabels(e.target.checked)}
+                      disabled={isSavingStore}
+                      className="accent-[#24583e]"
+                    />
+                    <span>Show SKU</span>
+                  </label>
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg bg-surface-canvas border border-border-default cursor-pointer text-body-sm">
+                    <input
+                      type="checkbox"
+                      checked={showPriceOnLabels}
+                      onChange={(e) => setShowPriceOnLabels(e.target.checked)}
+                      disabled={isSavingStore}
+                      className="accent-[#24583e]"
+                    />
+                    <span>Show Price</span>
+                  </label>
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg bg-surface-canvas border border-border-default cursor-pointer text-body-sm">
+                    <input
+                      type="checkbox"
+                      checked={showQrOnLabels}
+                      onChange={(e) => setShowQrOnLabels(e.target.checked)}
+                      disabled={isSavingStore}
+                      className="accent-[#24583e]"
+                    />
+                    <span>Show QR Code</span>
+                  </label>
+                </div>
+
+                <p className="text-label-sm text-muted">
+                  Internally generated 200-series EAN-13 codes are strictly for in-store identification and are not globally assigned GS1 manufacturer barcodes.
+                </p>
               </CardContent>
               <CardFooter>
                 <span className="font-body-sm text-muted">

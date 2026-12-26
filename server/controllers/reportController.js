@@ -816,10 +816,19 @@ const exportCsvReport = async (req, res, next) => {
 
       const docs = await Product.find(built.filter).sort(resolveProductSort(req.query.sort));
 
+      const formatCsvBarcode = (val) => {
+        if (!val) return '';
+        // Preserve the exact barcode identifier verbatim (never prepend apostrophe;
+        // formula-injection protection is handled by csv.js for untrusted prefixes).
+        return String(val).trim();
+      };
+
       if (dataset === 'products') {
         columns = [
           { header: 'Product Name', key: 'name' },
           { header: 'SKU', key: 'sku' },
+          { header: 'Barcode', key: 'barcode' },
+          { header: 'Barcode Format', key: 'barcodeFormat' },
           { header: 'Category', key: 'category' },
           { header: 'Currency', key: 'currency' },
           { header: 'Cost Price', key: 'costPrice' },
@@ -833,6 +842,8 @@ const exportCsvReport = async (req, res, next) => {
         rows = docs.map((p) => ({
           name: p.name,
           sku: p.sku || '',
+          barcode: formatCsvBarcode(p.barcode),
+          barcodeFormat: p.barcodeFormat || '',
           category: p.category,
           currency,
           costPrice: roundMoney(p.costPrice),
@@ -847,6 +858,8 @@ const exportCsvReport = async (req, res, next) => {
         columns = [
           { header: 'Product Name', key: 'name' },
           { header: 'SKU', key: 'sku' },
+          { header: 'Barcode', key: 'barcode' },
+          { header: 'Barcode Format', key: 'barcodeFormat' },
           { header: 'Category', key: 'category' },
           { header: 'Status', key: 'stockStatus' },
           { header: 'Archived', key: 'isArchived' },
@@ -866,6 +879,8 @@ const exportCsvReport = async (req, res, next) => {
           return {
             name: p.name,
             sku: p.sku || '',
+            barcode: formatCsvBarcode(p.barcode),
+            barcodeFormat: p.barcodeFormat || '',
             category: p.category,
             stockStatus: computeStockStatus(qty, p.lowStockThreshold),
             isArchived: p.isArchived ? 'Yes' : 'No',

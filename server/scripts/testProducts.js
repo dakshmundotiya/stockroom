@@ -285,7 +285,12 @@ async function runProductTests() {
         () => {}
       );
       assert(listRes.statusCode === 200 && listRes.responseData.success === true, 'GET /api/products returns HTTP 200');
-      assert(Array.isArray(lastFilter.$or) && lastFilter.$or.length === 3, 'Search builds $or query on name, sku, and category');
+      assert(
+        Array.isArray(lastFilter.$or) &&
+          lastFilter.$or.length === 4 &&
+          ['name', 'sku', 'barcode', 'category'].every((k) => lastFilter.$or.some((c) => Boolean(c[k]))),
+        'Search builds $or query on name, sku, barcode, and category'
+      );
       assert(Boolean(lastFilter.category), 'Category filter applied to query');
       assert(lastFilter.quantity && lastFilter.quantity.$gt === 0 && Boolean(lastFilter.$expr), 'Low-stock filter applies quantity > 0 and <= lowStockThreshold');
       assert(lastSort && lastSort.sellingPrice === -1, 'Sort price_desc applied correctly');

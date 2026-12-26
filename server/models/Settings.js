@@ -104,6 +104,37 @@ const settingsSchema = new mongoose.Schema(
         max: [28, 'Default GST rate cannot exceed 28%'],
       },
     },
+    // Barcode & Label Printing Preferences (EAN-13 internal 200-series default; QR optional & off)
+    barcodeSettings: {
+      defaultFormat: {
+        type: String,
+        enum: {
+          values: ['EAN13', 'CODE128'],
+          message: '"{VALUE}" is not a valid barcode format',
+        },
+        default: 'EAN13',
+      },
+      defaultLabelSize: {
+        type: String,
+        enum: {
+          values: ['A4_24', 'A4_40', 'A4_65', 'THERMAL_50X25', 'THERMAL_58X40'],
+          message: '"{VALUE}" is not a valid label size preset',
+        },
+        default: 'A4_24',
+      },
+      showQrOnLabels: {
+        type: Boolean,
+        default: false,
+      },
+      showSkuOnLabels: {
+        type: Boolean,
+        default: true,
+      },
+      showPriceOnLabels: {
+        type: Boolean,
+        default: true,
+      },
+    },
   },
   {
     timestamps: true,

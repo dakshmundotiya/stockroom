@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { Product, Category, StockTransaction } = require('../models');
+const { Product, Category, StockTransaction, Counter, Settings } = require('../models');
 const cloudinaryConfig = require('../config/cloudinary');
 const { runInTransaction } = require('../utils/transaction');
 const {
@@ -8,6 +8,13 @@ const {
   TAX_CLASSIFICATIONS,
   PRODUCT_PRICING_MODES,
 } = require('../utils/tax');
+const {
+  BARCODE_FORMATS,
+  DEFAULT_BARCODE_SETTINGS,
+  detectAndValidateBarcode,
+  normalizeScanCode,
+  generateUniqueBarcode,
+} = require('../utils/barcode');
 
 const validateProductTaxFields = ({
   hsnSacCode,
@@ -212,6 +219,8 @@ const serializeProduct = (doc) => {
     name: obj.name,
     category: obj.category,
     sku: obj.sku || null,
+    barcode: obj.barcode || null,
+    barcodeFormat: obj.barcodeFormat || null,
     quantity: obj.quantity,
     costPrice: obj.costPrice,
     sellingPrice: obj.sellingPrice,
@@ -255,11 +264,20 @@ const validateImageUrl = (rawUrl) => {
 };
 
 /**
- * Translate MongoDB duplicate SKU error (11000) into HTTP 409 response
+ * Translate MongoDB duplicate key errors (11000) for SKU or Barcode into HTTP 409 responses
  */
-const handleDuplicateSkuError = (error, res, skuValue) => {
+const handleDuplicateSkuError = (error, res, skuValue, barcodeValue) => {
   if (error && error.code === 11000) {
     const keyField = Object.keys(error.keyPattern || error.keyValue || {})[0];
+    if (keyField === 'barcode') {
+      const value = error.keyValue?.barcode || barcodeValue || 'provided';
+      res.status(409).json({
+        success: false,
+        error: 'DuplicateBarcode',
+        message: `A product with barcode "${value}" already exists.`,
+      });
+      return true;
+    }
     if (!keyField || keyField === 'sku') {
       const value = error.keyValue?.sku || skuValue || 'provided';
       res.status(409).json({
@@ -323,6 +341,7 @@ const getProducts = async (req, res, next) => {
       filter.$or = [
         { name: regex },
         { sku: regex },
+        { barcode: regex },
         { category: regex },
       ];
     }
@@ -420,12 +439,15 @@ const getProductById = async (req, res, next) => {
  */
 const createProduct = async (req, res, next) => {
   let normalizedSkuValue;
+  let normalizedBarcodeValue;
 
   try {
     const {
       name,
       category,
       sku,
+      barcode,
+      barcodeFormat,
       quantity,
       costPrice,
       sellingPrice,
@@ -477,6 +499,18 @@ const createProduct = async (req, res, next) => {
       });
     }
     normalizedSkuValue = skuResult;
+
+    // Validate optional barcode (kept strictly separate from SKU)
+    const barcodeResult = detectAndValidateBarcode(barcode, barcodeFormat);
+    if (barcodeResult.error) {
+      return res.status(400).json({
+        success: false,
+        error: 'InvalidBarcode',
+        message: barcodeResult.error,
+      });
+    }
+    normalizedBarcodeValue = barcodeResult.value;
+    const normalizedBarcodeFormat = barcodeResult.format;
 
     // Validate numeric inventory & pricing fields
     const qtyResult = parseNonNegativeNumber(quantity ?? 0, 'Quantity', { integer: true, min: 0 });
@@ -559,6 +593,20 @@ const createProduct = async (req, res, next) => {
       }
     }
 
+    // Pre-check barcode uniqueness across active AND archived products (partial unique index also guards races)
+    if (normalizedBarcodeValue) {
+      const existingBarcode = await Product.findOne({ barcode: normalizedBarcodeValue });
+      if (existingBarcode) {
+        return res.status(409).json({
+          success: false,
+          error: 'DuplicateBarcode',
+          message: existingBarcode.isArchived
+            ? `A product with barcode "${normalizedBarcodeValue}" already exists in Archived Products. Restore it or use a different barcode.`
+            : `A product with barcode "${normalizedBarcodeValue}" already exists.`,
+        });
+      }
+    }
+
     const taxResult = validateProductTaxFields({
       hsnSacCode,
       taxClassification,
@@ -584,6 +632,10 @@ const createProduct = async (req, res, next) => {
 
     if (normalizedSkuValue !== undefined) {
       payload.sku = normalizedSkuValue;
+    }
+    if (normalizedBarcodeValue !== undefined) {
+      payload.barcode = normalizedBarcodeValue;
+      payload.barcodeFormat = normalizedBarcodeFormat;
     }
 
     let product;
@@ -639,7 +691,7 @@ const createProduct = async (req, res, next) => {
         message: error.message,
       });
     }
-    if (handleDuplicateSkuError(error, res, normalizedSkuValue)) return;
+    if (handleDuplicateSkuError(error, res, normalizedSkuValue, normalizedBarcodeValue)) return;
     next(error);
   }
 };
@@ -650,6 +702,7 @@ const createProduct = async (req, res, next) => {
  */
 const updateProduct = async (req, res, next) => {
   let normalizedSkuValue;
+  let normalizedBarcodeValue;
 
   try {
     const { id } = req.params;
@@ -666,6 +719,8 @@ const updateProduct = async (req, res, next) => {
       name,
       category,
       sku,
+      barcode,
+      barcodeFormat,
       quantity,
       costPrice,
       sellingPrice,
@@ -716,11 +771,43 @@ const updateProduct = async (req, res, next) => {
         });
       }
       normalizedSkuValue = skuResult;
+
+    // Validate optional barcode (kept strictly separate from SKU)
+    const barcodeResult = detectAndValidateBarcode(barcode, barcodeFormat);
+    if (barcodeResult.error) {
+      return res.status(400).json({
+        success: false,
+        error: 'InvalidBarcode',
+        message: barcodeResult.error,
+      });
+    }
+    normalizedBarcodeValue = barcodeResult.value;
+    const normalizedBarcodeFormat = barcodeResult.format;
       if (normalizedSkuValue === undefined) {
         // Explicit $unset keeps sparse unique index clean when optional SKU is cleared
         unsetUpdates.sku = 1;
       } else {
         setUpdates.sku = normalizedSkuValue;
+      }
+    }
+
+    if (barcode !== undefined) {
+      const barcodeResult = detectAndValidateBarcode(barcode, barcodeFormat);
+      if (barcodeResult.error) {
+        return res.status(400).json({
+          success: false,
+          error: 'InvalidBarcode',
+          message: barcodeResult.error,
+        });
+      }
+      normalizedBarcodeValue = barcodeResult.value;
+      if (normalizedBarcodeValue === undefined) {
+        // Explicit $unset keeps partial unique index clean when optional barcode is cleared
+        unsetUpdates.barcode = 1;
+        setUpdates.barcodeFormat = null;
+      } else {
+        setUpdates.barcode = normalizedBarcodeValue;
+        setUpdates.barcodeFormat = barcodeResult.format;
       }
     }
 
@@ -900,6 +987,23 @@ const updateProduct = async (req, res, next) => {
       }
     }
 
+    // Pre-check barcode conflict against active AND archived products
+    if (normalizedBarcodeValue) {
+      const barcodeConflict = await Product.findOne({
+        _id: { $ne: id },
+        barcode: normalizedBarcodeValue,
+      });
+      if (barcodeConflict) {
+        return res.status(409).json({
+          success: false,
+          error: 'DuplicateBarcode',
+          message: barcodeConflict.isArchived
+            ? `A product with barcode "${normalizedBarcodeValue}" already exists in Archived Products. Restore it or use a different barcode.`
+            : `A product with barcode "${normalizedBarcodeValue}" already exists.`,
+        });
+      }
+    }
+
     const updateDoc = {};
     if (Object.keys(setUpdates).length > 0) updateDoc.$set = setUpdates;
     if (Object.keys(unsetUpdates).length > 0) updateDoc.$unset = unsetUpdates;
@@ -940,7 +1044,7 @@ const updateProduct = async (req, res, next) => {
       data: serializeProduct(updatedProduct),
     });
   } catch (error) {
-    if (handleDuplicateSkuError(error, res, normalizedSkuValue)) return;
+    if (handleDuplicateSkuError(error, res, normalizedSkuValue, normalizedBarcodeValue)) return;
     next(error);
   }
 };
@@ -1321,6 +1425,21 @@ const restoreProduct = async (req, res, next) => {
       }
     }
 
+    // 2b. Barcode uniqueness check
+    if (existingProduct.barcode) {
+      const barcodeConflict = await Product.findOne({
+        _id: { $ne: id },
+        barcode: existingProduct.barcode,
+      });
+      if (barcodeConflict) {
+        return res.status(409).json({
+          success: false,
+          error: 'DuplicateBarcode',
+          message: `Cannot restore "${existingProduct.name}" because barcode "${existingProduct.barcode}" is already used by another product.`,
+        });
+      }
+    }
+
     // 3. Restore safely preserving image, quantity, and all historical stock transactions
     const restoredProduct = await Product.findByIdAndUpdate(
       id,
@@ -1353,6 +1472,295 @@ const restoreProduct = async (req, res, next) => {
   }
 };
 
+/**
+ * GET /api/products/lookup/:code
+ * Exact barcode lookup (with SKU fallback) for USB/Bluetooth HID scanners and QR links.
+ * Queries the entire collection (ignores frontend pagination & category filters) and
+ * clearly distinguishes ACTIVE, OUT_OF_STOCK, and ARCHIVED products.
+ */
+const lookupProductByBarcode = async (req, res, next) => {
+  try {
+    const rawCode = normalizeScanCode(decodeURIComponent(String(req.params.code || '')));
+    if (!rawCode) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: 'A barcode or SKU code is required for lookup.',
+      });
+    }
+    if (rawCode.length > 64) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: 'Scanned code exceeds maximum allowed length.',
+      });
+    }
+
+    if (!ensureDbConnected(res)) return;
+
+    let matchedBy = 'barcode';
+    let product = await Product.findOne({ barcode: rawCode });
+
+    if (!product) {
+      product = await Product.findOne({ sku: rawCode });
+      if (product) matchedBy = 'sku';
+    }
+
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        error: 'BarcodeNotFound',
+        message: `No product found for code "${rawCode}".`,
+      });
+    }
+
+    const scanStatus = product.isArchived
+      ? 'ARCHIVED'
+      : (product.quantity ?? 0) <= 0
+        ? 'OUT_OF_STOCK'
+        : 'ACTIVE';
+
+    return res.status(200).json({
+      success: true,
+      data: serializeProduct(product),
+      scanStatus,
+      matchedBy,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * Resolve requested barcode format or fall back to store barcodeSettings.defaultFormat.
+ */
+const resolveRequestedBarcodeFormat = async (rawFormat) => {
+  if (rawFormat !== undefined && rawFormat !== null && String(rawFormat).trim() !== '') {
+    const norm = String(rawFormat).trim().toUpperCase();
+    if (!BARCODE_FORMATS.includes(norm)) {
+      return { error: `Barcode format must be one of: ${BARCODE_FORMATS.join(', ')}.` };
+    }
+    return { value: norm };
+  }
+  try {
+    const settingsDoc = await Settings.findOne({ singletonKey: 'default' }).lean();
+    const cfgFmt = settingsDoc?.barcodeSettings?.defaultFormat;
+    return { value: BARCODE_FORMATS.includes(cfgFmt) ? cfgFmt : DEFAULT_BARCODE_SETTINGS.defaultFormat };
+  } catch {
+    return { value: DEFAULT_BARCODE_SETTINGS.defaultFormat };
+  }
+};
+
+/**
+ * POST /api/products/:id/barcode
+ * Atomically generates and assigns a unique in-store barcode (200-series EAN-13 or Code 128).
+ * Never modifies quantity, pricing, stock transactions, or historical sales/invoices.
+ */
+const generateProductBarcode = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: 'InvalidIdError',
+        message: `Invalid product ID format: "${id}".`,
+      });
+    }
+
+    const { format: rawFormat, overwrite = false } = req.body || {};
+    const fmtResult = await resolveRequestedBarcodeFormat(rawFormat);
+    if (fmtResult.error) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: fmtResult.error,
+      });
+    }
+    const targetFormat = fmtResult.value;
+
+    if (!ensureDbConnected(res)) return;
+
+    const existingProduct = await Product.findById(id);
+    if (!existingProduct) {
+      return res.status(404).json({
+        success: false,
+        error: 'ProductNotFound',
+        message: `Product with ID "${id}" was not found.`,
+      });
+    }
+    if (existingProduct.isArchived) {
+      return res.status(409).json({
+        success: false,
+        error: 'ProductArchived',
+        message: `Cannot assign a barcode to archived product "${existingProduct.name}".`,
+      });
+    }
+    if (existingProduct.barcode && !overwrite) {
+      return res.status(409).json({
+        success: false,
+        error: 'BarcodeExists',
+        message: `"${existingProduct.name}" already has barcode "${existingProduct.barcode}". Confirm overwrite to replace it.`,
+      });
+    }
+
+    // Retry write cleanly in the rare event of a concurrent race on the same generated value
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const generated = await generateUniqueBarcode({
+        format: targetFormat,
+        Product,
+        Counter,
+      });
+      try {
+        const updated = await Product.findOneAndUpdate(
+          {
+            _id: id,
+            isArchived: { $ne: true },
+            ...(!overwrite ? { $or: [{ barcode: { $exists: false } }, { barcode: null }] } : {}),
+          },
+          { $set: { barcode: generated.barcode, barcodeFormat: generated.barcodeFormat } },
+          { returnDocument: 'after', runValidators: true }
+        );
+        if (!updated) {
+          return res.status(409).json({
+            success: false,
+            error: 'BarcodeExists',
+            message: 'Barcode was already assigned concurrently. Please refresh.',
+          });
+        }
+        return res.status(200).json({
+          success: true,
+          message: `Barcode ${generated.barcode} (${generated.barcodeFormat}) assigned to "${updated.name}".`,
+          data: serializeProduct(updated),
+        });
+      } catch (err) {
+        if (err && err.code === 11000 && Object.keys(err.keyPattern || err.keyValue || {})[0] === 'barcode') {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    return res.status(409).json({
+      success: false,
+      error: 'DuplicateBarcode',
+      message: 'Could not assign a unique barcode due to concurrent updates. Please retry.',
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * POST /api/products/barcodes/generate-missing
+ * Bulk-assigns unique barcodes ONLY to selected active products without one.
+ * Requires explicit `confirmed: true` from client UI.
+ */
+const generateMissingBarcodes = async (req, res, next) => {
+  try {
+    const { productIds, format: rawFormat, confirmed } = req.body || {};
+
+    if (confirmed !== true) {
+      return res.status(400).json({
+        success: false,
+        error: 'ConfirmationRequired',
+        message: 'Explicit confirmation is required before bulk barcode generation.',
+      });
+    }
+
+    if (!Array.isArray(productIds) || productIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: 'Select at least one product for barcode generation.',
+      });
+    }
+    if (productIds.length > 100) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: 'Bulk barcode generation is limited to 100 products per request.',
+      });
+    }
+
+    const fmtResult = await resolveRequestedBarcodeFormat(rawFormat);
+    if (fmtResult.error) {
+      return res.status(400).json({
+        success: false,
+        error: 'ValidationError',
+        message: fmtResult.error,
+      });
+    }
+    const targetFormat = fmtResult.value;
+
+    const uniqueIds = Array.from(new Set(productIds.map((pid) => String(pid).trim())));
+    if (uniqueIds.some((pid) => !isValidObjectId(pid))) {
+      return res.status(400).json({
+        success: false,
+        error: 'InvalidIdError',
+        message: 'One or more product IDs are invalid.',
+      });
+    }
+
+    if (!ensureDbConnected(res)) return;
+
+    const assigned = [];
+    const skipped = [];
+    const failed = [];
+
+    for (const pid of uniqueIds) {
+      const product = await Product.findById(pid);
+      if (!product) {
+        failed.push({ id: pid, reason: 'Product not found.' });
+        continue;
+      }
+      if (product.isArchived) {
+        skipped.push({ id: pid, name: product.name, reason: 'Archived product.' });
+        continue;
+      }
+      if (product.barcode) {
+        skipped.push({ id: pid, name: product.name, reason: `Already has barcode ${product.barcode}.` });
+        continue;
+      }
+
+      let saved = null;
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const generated = await generateUniqueBarcode({
+          format: targetFormat,
+          Product,
+          Counter,
+        });
+        try {
+          saved = await Product.findOneAndUpdate(
+            { _id: pid, isArchived: { $ne: true }, $or: [{ barcode: { $exists: false } }, { barcode: null }] },
+            { $set: { barcode: generated.barcode, barcodeFormat: generated.barcodeFormat } },
+            { returnDocument: 'after', runValidators: true }
+          );
+          break;
+        } catch (err) {
+          if (err && err.code === 11000 && Object.keys(err.keyPattern || err.keyValue || {})[0] === 'barcode') {
+            continue;
+          }
+          throw err;
+        }
+      }
+
+      if (saved) {
+        assigned.push(serializeProduct(saved));
+      } else {
+        skipped.push({ id: pid, name: product.name, reason: 'Barcode assigned concurrently.' });
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Generated ${assigned.length} barcode${assigned.length === 1 ? '' : 's'}${skipped.length ? `, skipped ${skipped.length}` : ''}${failed.length ? `, failed ${failed.length}` : ''}.`,
+      data: { assigned, skipped, failed },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 module.exports = {
   getProducts,
   getProductById,
@@ -1362,6 +1770,9 @@ module.exports = {
   restoreProduct,
   uploadProductImage,
   deleteProductImage,
+  lookupProductByBarcode,
+  generateProductBarcode,
+  generateMissingBarcodes,
   // Export helpers for targeted unit tests
   serializeProduct,
   getSortSpec,

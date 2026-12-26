@@ -8,6 +8,9 @@ const {
   restoreProduct,
   uploadProductImage,
   deleteProductImage,
+  lookupProductByBarcode,
+  generateProductBarcode,
+  generateMissingBarcodes,
 } = require('../controllers/productController');
 const {
   adjustStock,
@@ -25,10 +28,15 @@ router.route('/')
   .get(getProducts)
   .post(createProduct);
 
+// Static barcode routes MUST be registered before /:id parameter routes
+router.get('/lookup/:code', lookupProductByBarcode);
+router.post('/barcodes/generate-missing', generateMissingBarcodes);
+
 router.route('/:id/image')
   .post(handleProductImageUpload, uploadProductImage)
   .delete(deleteProductImage);
 
+router.post('/:id/barcode', generateProductBarcode);
 router.post('/:id/stock', adjustStock);
 router.post('/:id/restore', restoreProduct);
 router.get('/:id/transactions', getProductTransactions);

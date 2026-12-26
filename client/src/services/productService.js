@@ -81,6 +81,36 @@ export const productService = {
     const response = await api.delete(`/products/${id}/image`);
     return response.data;
   },
+
+  /**
+   * Exact barcode lookup (with SKU fallback) across the entire collection
+   * for POS HID scanners and product lookup workflows.
+   */
+  async lookupByBarcode(code) {
+    const response = await api.get(`/products/lookup/${encodeURIComponent(String(code || '').trim())}`);
+    return response.data;
+  },
+
+  /**
+   * Atomically generate and assign a unique barcode for a single active product.
+   */
+  async generateBarcode(id, { format, overwrite = false } = {}) {
+    const payload = { overwrite };
+    if (format) payload.format = format;
+    const response = await api.post(`/products/${id}/barcode`, payload);
+    return response.data;
+  },
+
+  /**
+   * Bulk-generate unique barcodes ONLY for selected active products missing one.
+   * Requires explicit user confirmation (`confirmed: true`).
+   */
+  async generateMissingBarcodes(productIds, { format, confirmed = false } = {}) {
+    const payload = { productIds, confirmed };
+    if (format) payload.format = format;
+    const response = await api.post('/products/barcodes/generate-missing', payload);
+    return response.data;
+  },
 };
 
 export default productService;

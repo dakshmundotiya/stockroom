@@ -17,7 +17,8 @@ import {
   Truck,
   ClipboardList,
   Users,
-  Wallet
+  Wallet,
+  ScanBarcode,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useInventory } from '../../context/InventoryContext';
@@ -42,6 +43,7 @@ export const Sidebar = ({ isOpen, onClose }) => {
       items: [
         { name: 'Overview', path: '/overview', icon: LayoutDashboard },
         { name: 'Products', path: '/products', icon: Package },
+        { name: 'Labels', path: '/labels', icon: ScanBarcode },
         { name: 'Categories', path: '/categories', icon: Tags },
         { 
           name: 'Low Stock', 

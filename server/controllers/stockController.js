@@ -55,6 +55,8 @@ const serializeProduct = (doc) => {
     name: obj.name,
     category: obj.category,
     sku: obj.sku || null,
+    barcode: obj.barcode || null,
+    barcodeFormat: obj.barcodeFormat || null,
     quantity: obj.quantity,
     costPrice: obj.costPrice,
     sellingPrice: obj.sellingPrice,

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Plus,
   Search,
@@ -15,12 +15,15 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  Printer,
+  Sparkles,
 } from 'lucide-react';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import Select from '../components/common/Select';
 import Badge from '../components/common/Badge';
 import Card from '../components/common/Card';
+import Modal from '../components/common/Modal';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/common/Table';
 import EmptyState from '../components/common/EmptyState';
 import { TableRowSkeleton, Skeleton } from '../components/common/Skeleton';
@@ -34,6 +37,7 @@ import { useInventory } from '../context/InventoryContext';
 import productService from '../services/productService';
 import categoryService from '../services/categoryService';
 import stockService from '../services/stockService';
+import { BARCODE_FORMAT_OPTIONS } from '../utils/barcodeLabels';
 
 const STATUS_LABELS = {
   'in-stock': 'In Stock',
@@ -100,6 +104,7 @@ const ProductThumb = ({ src, alt, className = 'w-10 h-10', iconClassName = 'w-4 
 export const ProductsPage = () => {
   const { addToast } = useToast();
   const { refreshSummary, settings, settingsLoaded, formatCurrency } = useInventory();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Read filter state from URL query parameters for consistent refresh/navigation behavior
@@ -161,6 +166,14 @@ export const ProductsPage = () => {
   const [isAdjustingStock, setIsAdjustingStock] = useState(false);
   const [adjustError, setAdjustError] = useState('');
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
+
+  // Barcode generation & bulk label selection state
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [isGeneratingBarcode, setIsGeneratingBarcode] = useState(false);
+  const [overwriteTarget, setOverwriteTarget] = useState(null);
+  const [isBulkGenOpen, setIsBulkGenOpen] = useState(false);
+  const [bulkFormat, setBulkFormat] = useState('EAN13');
+  const [isBulkGenerating, setIsBulkGenerating] = useState(false);
 
   const updateParams = useCallback(
     (updates, { resetPage = false } = {}) => {
@@ -504,6 +517,88 @@ export const ProductsPage = () => {
     setAdjustError('');
   };
 
+  // Single-product barcode generation (asks explicit confirmation before overwriting an existing barcode)
+  const executeGenerateBarcode = async (product, format, overwrite = false) => {
+    if (!product?.id || isGeneratingBarcode) return;
+    try {
+      setIsGeneratingBarcode(true);
+      const res = await productService.generateBarcode(product.id, { format, overwrite });
+      const updated = res?.data;
+      if (updated) {
+        setDetailProduct((prev) => (prev && prev.id === updated.id ? updated : prev));
+        setEditingProduct((prev) => (prev && prev.id === updated.id ? updated : prev));
+      }
+      addToast({
+        type: 'success',
+        title: 'Barcode Assigned',
+        message: res?.message || `Barcode assigned to "${product.name}".`,
+      });
+      await loadProducts();
+    } catch (err) {
+      addToast({
+        type: 'error',
+        title: 'Barcode Generation Failed',
+        message: err.response?.data?.message || 'Could not generate barcode.',
+      });
+    } finally {
+      setIsGeneratingBarcode(false);
+      setOverwriteTarget(null);
+    }
+  };
+
+  const handleRequestGenerateBarcode = (product, requestedFormat) => {
+    const format = requestedFormat || settings?.barcodeSettings?.defaultFormat || 'EAN13';
+    if (product?.barcode) {
+      setOverwriteTarget({ product, format });
+      return;
+    }
+    executeGenerateBarcode(product, format, false);
+  };
+
+  const handleToggleSelect = (id) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const allVisibleSelected =
+    products.length > 0 && products.every((p) => selectedIds.includes(p.id));
+
+  const handleToggleSelectAll = () => {
+    if (allVisibleSelected) {
+      const visibleSet = new Set(products.map((p) => p.id));
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      const merged = new Set([...selectedIds, ...products.map((p) => p.id)]);
+      setSelectedIds(Array.from(merged));
+    }
+  };
+
+  const handleConfirmBulkGenerate = async () => {
+    if (selectedIds.length === 0 || isBulkGenerating) return;
+    try {
+      setIsBulkGenerating(true);
+      const res = await productService.generateMissingBarcodes(selectedIds, {
+        format: bulkFormat,
+        confirmed: true,
+      });
+      addToast({
+        type: 'success',
+        title: 'Bulk Barcode Generation Complete',
+        message: res?.message || 'Barcodes generated for selected products missing one.',
+      });
+      setIsBulkGenOpen(false);
+      setSelectedIds([]);
+      await loadProducts();
+    } catch (err) {
+      addToast({
+        type: 'error',
+        title: 'Bulk Generation Failed',
+        message: err.response?.data?.message || 'Could not generate barcodes.',
+      });
+    } finally {
+      setIsBulkGenerating(false);
+    }
+  };
+
   // Submit atomic stock adjustment
   const handleAdjustSubmit = async (productId, payload) => {
     if (isAdjustingStock || !productId) return;
@@ -663,6 +758,22 @@ export const ProductsPage = () => {
           </Button>
 
           <Button
+            variant="outline"
+            size="sm"
+            iconLeft={Printer}
+            onClick={() =>
+              navigate(
+                selectedIds.length > 0
+                  ? `/labels?productIds=${encodeURIComponent(selectedIds.join(','))}`
+                  : '/labels'
+              )
+            }
+            title="Print product barcode labels"
+          >
+            Labels
+          </Button>
+
+          <Button
             variant="primary"
             size="sm"
             iconLeft={Plus}
@@ -679,7 +790,7 @@ export const ProductsPage = () => {
           <div className="flex flex-wrap items-center gap-2.5 flex-1">
             <div className="w-full sm:w-64 md:w-72">
               <Input
-                placeholder="Search by name or SKU..."
+                placeholder="Search by name, SKU, or barcode..."
                 iconLeft={Search}
                 size="sm"
                 value={searchInput}
@@ -739,6 +850,43 @@ export const ProductsPage = () => {
           </div>
         </div>
       </Card>
+
+      {/* Bulk Selection Action Bar */}
+      {selectedIds.length > 0 && (
+        <Card className="p-3 border-primary-container/30 bg-[#eef4f0]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <span className="text-body-sm font-medium text-primary-container tabular-nums">
+              {selectedIds.length} {selectedIds.length === 1 ? 'product' : 'products'} selected
+            </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                size="sm"
+                variant="outline"
+                iconLeft={Sparkles}
+                onClick={() => {
+                  setBulkFormat(settings?.barcodeSettings?.defaultFormat || 'EAN13');
+                  setIsBulkGenOpen(true);
+                }}
+              >
+                Generate Missing Barcodes
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                iconLeft={Printer}
+                onClick={() =>
+                  navigate(`/labels?productIds=${encodeURIComponent(selectedIds.join(','))}`)
+                }
+              >
+                Print Labels ({selectedIds.length})
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])}>
+                Clear
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* Fetch Error Banner */}
       {fetchError && (
@@ -822,8 +970,17 @@ export const ProductsPage = () => {
             <Table>
               <TableHeader>
                 <TableRow density="compact">
+                  <TableHead className="w-10">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={handleToggleSelectAll}
+                      aria-label="Select all visible products"
+                      className="accent-[#24583e] cursor-pointer"
+                    />
+                  </TableHead>
                   <TableHead>Product</TableHead>
-                  <TableHead>SKU</TableHead>
+                  <TableHead>SKU / Barcode</TableHead>
                   <TableHead>Category</TableHead>
                   <TableHead align="right">Cost Price</TableHead>
                   <TableHead align="right">Selling Price</TableHead>
@@ -835,12 +992,22 @@ export const ProductsPage = () => {
               <TableBody>
                 {products.map((p) => {
                   const status = p.stockStatus || 'out-of-stock';
+                  const isSelected = selectedIds.includes(p.id);
                   return (
                     <TableRow
                       key={p.id}
                       clickable
                       onClick={() => setDetailProduct(p)}
                     >
+                      <TableCell onClick={(e) => e.stopPropagation()} className="w-10">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => handleToggleSelect(p.id)}
+                          aria-label={`Select ${p.name}`}
+                          className="accent-[#24583e] cursor-pointer"
+                        />
+                      </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-3 min-w-[200px]">
                           <ProductThumb
@@ -854,8 +1021,17 @@ export const ProductsPage = () => {
                           </span>
                         </div>
                       </TableCell>
-                      <TableCell className="font-mono text-body-sm text-muted whitespace-nowrap">
-                        {p.sku || '—'}
+                      <TableCell className="whitespace-nowrap">
+                        <div className="flex flex-col leading-tight">
+                          <span className="font-mono text-body-sm text-muted">
+                            {p.sku || '—'}
+                          </span>
+                          {p.barcode && (
+                            <span className="font-mono text-[11px] text-primary-container">
+                              {p.barcode}
+                            </span>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
                         <Badge variant="neutral">{p.category}</Badge>
@@ -1094,10 +1270,12 @@ export const ProductsPage = () => {
         onSubmit={handleFormSubmit}
         onUploadImage={handleUploadImage}
         onRemoveImage={handleRemoveImage}
+        onGenerateBarcode={handleRequestGenerateBarcode}
         categories={categories}
         initialProduct={editingProduct}
         isSubmitting={isSubmittingForm}
         isUploadingImage={isUploadingImage}
+        isGeneratingBarcode={isGeneratingBarcode}
         uploadProgress={uploadProgress}
         serverError={formServerError}
       />
@@ -1110,6 +1288,8 @@ export const ProductsPage = () => {
         onEdit={handleOpenEdit}
         onDelete={handleOpenDelete}
         onAdjustStock={handleOpenAdjust}
+        onGenerateBarcode={handleRequestGenerateBarcode}
+        isGeneratingBarcode={isGeneratingBarcode}
         historyRefreshKey={historyRefreshKey}
       />
 
@@ -1138,6 +1318,91 @@ export const ProductsPage = () => {
         isDeleting={isDeleting}
         error={deleteError}
       />
+
+      {/* Confirm Overwriting Existing Barcode */}
+      <Modal
+        isOpen={Boolean(overwriteTarget)}
+        onClose={() => !isGeneratingBarcode && setOverwriteTarget(null)}
+        title="Replace Existing Barcode?"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              disabled={isGeneratingBarcode}
+              onClick={() => setOverwriteTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              isLoading={isGeneratingBarcode}
+              disabled={isGeneratingBarcode}
+              onClick={() =>
+                overwriteTarget &&
+                executeGenerateBarcode(overwriteTarget.product, overwriteTarget.format, true)
+              }
+            >
+              Replace Barcode
+            </Button>
+          </>
+        }
+      >
+        <p className="text-body-sm text-on-surface-variant">
+          <strong>{overwriteTarget?.product?.name}</strong> already has barcode{' '}
+          <code className="font-mono text-on-surface">{overwriteTarget?.product?.barcode}</code>.
+          Replacing it generates a new unique {overwriteTarget?.format} barcode. Existing printed
+          labels with the old barcode will no longer match. Stock quantities, prices, and historical
+          sales are never modified.
+        </p>
+      </Modal>
+
+      {/* Explicit Confirmation Modal for Bulk Barcode Generation */}
+      <Modal
+        isOpen={isBulkGenOpen}
+        onClose={() => !isBulkGenerating && setIsBulkGenOpen(false)}
+        title="Confirm Bulk Barcode Generation"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              disabled={isBulkGenerating}
+              onClick={() => setIsBulkGenOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              iconLeft={Sparkles}
+              isLoading={isBulkGenerating}
+              disabled={isBulkGenerating}
+              onClick={handleConfirmBulkGenerate}
+            >
+              Confirm & Generate
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-body-sm text-on-surface-variant">
+          <p>
+            You selected <strong className="text-on-surface tabular-nums">{selectedIds.length}</strong>{' '}
+            {selectedIds.length === 1 ? 'product' : 'products'}. Unique barcodes will be assigned{' '}
+            <strong>only to active products that do not already have a barcode</strong>. Products
+            with existing barcodes or archived status will be skipped.
+          </p>
+          <Select
+            label="Barcode Format"
+            value={bulkFormat}
+            onChange={(e) => setBulkFormat(e.target.value)}
+            options={BARCODE_FORMAT_OPTIONS}
+            disabled={isBulkGenerating}
+          />
+          <p className="text-label-sm text-muted">
+            Internally generated 200-series EAN-13 codes are strictly for in-store identification
+            (not globally assigned GS1 manufacturer barcodes). Stock quantities, prices, and
+            historical sales will not be changed.
+          </p>
+        </div>
+      </Modal>
     </div>
   );
 };

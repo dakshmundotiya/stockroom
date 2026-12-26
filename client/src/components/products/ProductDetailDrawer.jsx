@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Package, Edit2, Archive, RotateCcw, TrendingUp, History, ExternalLink, Loader2 } from 'lucide-react';
+import { Package, Edit2, Archive, RotateCcw, TrendingUp, History, ExternalLink, Loader2, ScanBarcode, Printer, Sparkles, QrCode } from 'lucide-react';
 import Drawer from '../common/Drawer';
 import Badge from '../common/Badge';
 import Button from '../common/Button';
+import BarcodeSvg from '../barcode/BarcodeSvg';
+import QrCodeSvg from '../barcode/QrCodeSvg';
+import { buildSafeQrPayload } from '../../utils/barcodeLabels';
 import stockService from '../../services/stockService';
 import { useInventory } from '../../context/InventoryContext';
 
@@ -43,13 +46,20 @@ export const ProductDetailDrawer = ({
   onDelete,
   onAdjustStock,
   onRestore,
+  onGenerateBarcode,
+  isGeneratingBarcode = false,
   historyRefreshKey = 0,
 }) => {
-  const { formatCurrency } = useInventory();
+  const { formatCurrency, settings } = useInventory();
   const [imgFailed, setImgFailed] = useState(false);
+  const [showQr, setShowQr] = useState(Boolean(settings?.barcodeSettings?.showQrOnLabels));
   const [history, setHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
+
+  useEffect(() => {
+    setShowQr(Boolean(settings?.barcodeSettings?.showQrOnLabels));
+  }, [isOpen, settings?.barcodeSettings?.showQrOnLabels]);
 
   useEffect(() => {
     setImgFailed(false);
@@ -230,6 +240,81 @@ export const ProductDetailDrawer = ({
                 {product.lowStockThreshold} {product.lowStockThreshold === 1 ? 'unit' : 'units'}
               </span>
             </div>
+          </div>
+
+          {/* Barcode & Optional QR Code */}
+          <div className="p-3.5 bg-surface-container-lowest rounded-lg border border-border-default space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5">
+                <ScanBarcode className="w-4 h-4 text-primary-container" />
+                <span className="text-label-sm font-semibold text-on-surface uppercase tracking-wider">
+                  Barcode & Label
+                </span>
+                {product.barcodeFormat && (
+                  <Badge variant="neutral" size="sm">{product.barcodeFormat}</Badge>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {(product.barcode || product.sku) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowQr((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-label-sm text-on-surface-variant hover:text-on-surface px-2 py-1 rounded border border-border-default bg-surface-canvas cursor-pointer"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>{showQr ? 'Hide QR' : 'Show QR'}</span>
+                  </button>
+                )}
+                {!isArchived && (
+                  <Link
+                    to={`/labels?productId=${product.id}`}
+                    onClick={onClose}
+                    className="inline-flex items-center gap-1 text-label-sm font-medium text-primary-container hover:underline px-2 py-1"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Print Label</span>
+                  </Link>
+                )}
+              </div>
+            </div>
+
+            {product.barcode ? (
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-3 p-3 rounded bg-white border border-border-default">
+                <BarcodeSvg
+                  value={product.barcode}
+                  format={product.barcodeFormat || 'CODE128'}
+                  height={40}
+                  width={1.5}
+                  fontSize={11}
+                />
+                {showQr && (
+                  <QrCodeSvg
+                    value={buildSafeQrPayload(product)}
+                    size={68}
+                    className="border border-border-default shrink-0"
+                    title={`QR lookup for ${product.name}`}
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-3 flex-wrap p-3 rounded bg-surface-canvas border border-dashed border-border-default">
+                <span className="text-label-sm text-muted">
+                  No barcode assigned yet (SKU and barcode are independent).
+                </span>
+                {!isArchived && onGenerateBarcode && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    iconLeft={Sparkles}
+                    isLoading={isGeneratingBarcode}
+                    disabled={isGeneratingBarcode}
+                    onClick={() => onGenerateBarcode(product)}
+                  >
+                    Generate Barcode
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Inventory Valuation (from backend model virtuals) */}

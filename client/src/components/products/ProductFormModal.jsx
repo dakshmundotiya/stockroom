@@ -8,13 +8,17 @@ import {
   RefreshCw,
   ChevronDown,
   ChevronUp,
+  ScanBarcode,
+  Sparkles,
 } from 'lucide-react';
 import Drawer from '../common/Drawer';
 import Button from '../common/Button';
 import Input from '../common/Input';
 import Select from '../common/Select';
+import BarcodeSvg from '../barcode/BarcodeSvg';
 import { useInventory } from '../../context/InventoryContext';
 import { TAX_CLASSIFICATION_OPTIONS, HSN_SAC_RE } from '../../utils/indianStates';
+import { BARCODE_FORMAT_OPTIONS, isValidEan13Client } from '../../utils/barcodeLabels';
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
@@ -24,6 +28,8 @@ const INITIAL_FORM = {
   name: '',
   category: '',
   sku: '',
+  barcode: '',
+  barcodeFormat: 'EAN13',
   quantity: '0',
   costPrice: '',
   sellingPrice: '',
@@ -78,10 +84,12 @@ export const ProductFormModal = ({
   onSubmit,
   onUploadImage,
   onRemoveImage,
+  onGenerateBarcode,
   categories = [],
   initialProduct = null,
   isSubmitting = false,
   isUploadingImage = false,
+  isGeneratingBarcode = false,
   uploadProgress = 0,
   serverError = '',
 }) => {
@@ -100,17 +108,21 @@ export const ProductFormModal = ({
   const [previewFailed, setPreviewFailed] = useState(false);
   const [showUrlOption, setShowUrlOption] = useState(false);
 
-  const isBusy = isSubmitting || isUploadingImage;
+  const isBusy = isSubmitting || isUploadingImage || isGeneratingBarcode;
 
   // Initialize form state when drawer opens or target product changes
   useEffect(() => {
     if (!isOpen) return;
+
+    const defaultBcFormat = settings?.barcodeSettings?.defaultFormat || 'EAN13';
 
     if (initialProduct) {
       setForm({
         name: initialProduct.name || '',
         category: initialProduct.category || '',
         sku: initialProduct.sku || '',
+        barcode: initialProduct.barcode || '',
+        barcodeFormat: initialProduct.barcodeFormat || defaultBcFormat,
         quantity: String(initialProduct.quantity ?? 0),
         costPrice: String(initialProduct.costPrice ?? ''),
         sellingPrice: String(initialProduct.sellingPrice ?? ''),
@@ -130,6 +142,7 @@ export const ProductFormModal = ({
       setForm({
         ...INITIAL_FORM,
         category: categories[0]?.name || '',
+        barcodeFormat: defaultBcFormat,
         lowStockThreshold: String(settings?.defaultLowStockThreshold ?? 5),
       });
       setShowUrlOption(false);
@@ -281,6 +294,19 @@ export const ProductFormModal = ({
       nextErrors.sku = 'SKU cannot exceed 64 characters.';
     }
 
+    const trimmedBarcode = form.barcode.trim();
+    if (trimmedBarcode) {
+      if (trimmedBarcode.length > 48) {
+        nextErrors.barcode = 'Barcode cannot exceed 48 characters.';
+      } else if (form.barcodeFormat === 'EAN13' || /^\d{13}$/.test(trimmedBarcode)) {
+        if (!isValidEan13Client(trimmedBarcode)) {
+          nextErrors.barcode = 'Enter a valid 13-digit EAN-13 barcode with a valid check digit.';
+        }
+      } else if (!/^[\x20-\x7E]+$/.test(trimmedBarcode)) {
+        nextErrors.barcode = 'Code 128 barcode may only contain printable ASCII characters.';
+      }
+    }
+
     if (!isEditMode) {
       const qtyNum = Number(form.quantity);
       if (form.quantity === '' || !Number.isFinite(qtyNum)) {
@@ -346,6 +372,8 @@ export const ProductFormModal = ({
       name: form.name.trim(),
       category: form.category.trim(),
       sku: form.sku.trim(),
+      barcode: form.barcode.trim(),
+      barcodeFormat: form.barcode.trim() ? form.barcodeFormat : undefined,
       ...(isEditMode ? {} : { quantity: Number(form.quantity) }),
       costPrice: Number(form.costPrice),
       sellingPrice: Number(form.sellingPrice),
@@ -654,6 +682,70 @@ export const ProductFormModal = ({
               disabled={isBusy}
               maxLength={64}
             />
+          </div>
+
+          {/* Barcode (Strictly separate from SKU) */}
+          <div className="p-3 rounded-lg bg-surface-canvas border border-border-default space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5">
+                <ScanBarcode className="w-4 h-4 text-primary-container" />
+                <span className="text-label-sm font-semibold text-on-surface uppercase tracking-wider">
+                  Barcode (Optional)
+                </span>
+              </div>
+              {isEditMode && onGenerateBarcode && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  iconLeft={Sparkles}
+                  isLoading={isGeneratingBarcode}
+                  disabled={isBusy}
+                  onClick={() => onGenerateBarcode(initialProduct, form.barcodeFormat)}
+                >
+                  {initialProduct.barcode ? 'Regenerate' : 'Generate Barcode'}
+                </Button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Select
+                label="Barcode Format"
+                value={form.barcodeFormat}
+                onChange={handleChange('barcodeFormat')}
+                options={BARCODE_FORMAT_OPTIONS}
+                disabled={isBusy}
+              />
+              <Input
+                label="Barcode Value"
+                placeholder={form.barcodeFormat === 'EAN13' ? '13-digit EAN-13' : 'e.g. STK000001'}
+                value={form.barcode}
+                onChange={handleChange('barcode')}
+                error={errors.barcode}
+                disabled={isBusy}
+                maxLength={48}
+                className="font-mono"
+              />
+            </div>
+
+            {form.barcode.trim() && !errors.barcode && (
+              form.barcodeFormat !== 'EAN13' || isValidEan13Client(form.barcode.trim())
+            ) && (
+              <div className="p-2 rounded bg-white border border-border-default flex justify-center">
+                <BarcodeSvg
+                  value={form.barcode.trim().toUpperCase()}
+                  format={form.barcodeFormat}
+                  height={34}
+                  width={1.4}
+                  fontSize={10}
+                />
+              </div>
+            )}
+
+            <p className="text-[11px] text-muted leading-snug">
+              Separate from SKU. Internally generated 200-series EAN-13 codes are for in-store identification only — not globally assigned GS1 manufacturer barcodes.
+              {!isEditMode && ' Save the product first to auto-generate a unique barcode.'}
+            </p>
           </div>
 
           <div className="flex flex-col gap-1">
