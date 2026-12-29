@@ -15,6 +15,7 @@ const supplierRoutes = require('./routes/supplierRoutes');
 const purchaseRoutes = require('./routes/purchaseRoutes');
 const customerRoutes = require('./routes/customerRoutes');
 const expenseRoutes = require('./routes/expenseRoutes');
+const notificationRoutes = require('./routes/notificationRoutes');
 
 const app = express();
 
@@ -126,6 +127,9 @@ app.use('/api/customers', customerRoutes);
 
 // Expense Management Routes
 app.use('/api/expenses', expenseRoutes);
+
+// Notification & Low-Stock Alert Routes
+app.use('/api/notifications', notificationRoutes);
 
 // Centralized 404 & Error Handling
 app.use(notFound);

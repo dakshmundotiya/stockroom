@@ -11,6 +11,11 @@ const app = require('../app');
 const { generateToken, COOKIE_NAME } = require('../utils/token');
 const { Category, Product } = require('../models');
 const categoryController = require('../controllers/categoryController');
+const notifications = require('../utils/notifications');
+
+// Stub post-commit notification hooks in offline mocked unit suite (real engine tested in testNotifications.js)
+notifications.safeReconcileProductAlerts = async () => ({ failed: false, reconciledCount: 0, skippedCount: 0 });
+notifications.emitRestockedNotifications = async () => ({ createdCount: 0, skippedCount: 0, failedCount: 0 });
 
 console.log('=== Running Phase 7 Category Management Test Suite ===\n');
 
@@ -243,6 +248,7 @@ async function runCategoryTests() {
     const origProductCount = Product.countDocuments;
     const origProductAggregate = Product.aggregate;
     const origProductUpdateMany = Product.updateMany;
+    const origProductFind = Product.find;
 
     // Simulate active database connection
     Object.defineProperty(mongoose.connection, 'readyState', { value: 1, configurable: true });
@@ -327,6 +333,14 @@ async function runCategoryTests() {
       Category.findOne = async () => null;
 
       let cascadeUpdateCalledWith = null;
+      let capturedSortSpec = null;
+      Product.find = () => ({
+        select() { return this; },
+        sort(spec) { capturedSortSpec = spec; return this; },
+        limit() { return this; },
+        session() { return this; },
+        lean: async () => [{ _id: '507f1f77bcf86cd799439021' }, { _id: '507f1f77bcf86cd799439022' }],
+      });
       Product.updateMany = async (filter, update) => {
         cascadeUpdateCalledWith = { filter, update };
         return { modifiedCount: 2 };
@@ -344,8 +358,10 @@ async function runCategoryTests() {
       assert(
         cascadeUpdateCalledWith &&
           cascadeUpdateCalledWith.filter.category === 'Home Décor' &&
-          cascadeUpdateCalledWith.update.$set.category === 'Home Accents & Décor',
-        '11. Renaming category cascades to associated products via Product.updateMany'
+          cascadeUpdateCalledWith.update.$set.category === 'Home Accents & Décor' &&
+          capturedSortSpec &&
+          capturedSortSpec._id === 1,
+        '11. Renaming category cascades to associated products via Product.updateMany with deterministic sort({ _id: 1 })'
       );
 
       // Audit Verification: Transaction Support & Compensating Rollback Strategy
@@ -470,6 +486,42 @@ async function runCategoryTests() {
         'Failure of compensating rollback is explicitly caught, reported, and never succeeds'
       );
 
+      // Case E: Non-transactional fallback rolls back category rename when Product.find fails
+      let findFailRollbackWith = null;
+      Category.findByIdAndUpdate = async (id, update) => {
+        findFailRollbackWith = { id, update };
+        return true;
+      };
+      const origFindBeforeE = Product.find;
+      Product.find = () => ({
+        select() { return this; },
+        sort() { return this; },
+        limit() { return this; },
+        lean: async () => {
+          throw new Error('Product.find failure during standalone fallback');
+        },
+      });
+      const findFailCat = {
+        _id: new mongoose.Types.ObjectId('507f1f77bcf86cd799439011'),
+        name: 'Candles Original',
+        description: 'Wax candles',
+        save: async function () {},
+      };
+      Category.findById = async () => findFailCat;
+      let findFailErr = null;
+      await categoryController.updateCategory(
+        { params: { id: '507f1f77bcf86cd799439011' }, body: { name: 'Candles Renamed' } },
+        createMockRes(),
+        (err) => { findFailErr = err; }
+      );
+      Product.find = origFindBeforeE;
+      assert(
+        Boolean(findFailErr) &&
+          findFailRollbackWith &&
+          findFailRollbackWith.update.name === 'Candles Original',
+        'Non-transactional fallback rolls back category rename when Product.find fails'
+      );
+
       mongoose.startSession = origStartSession;
       mongoose.connection.client = origClient;
 
@@ -504,6 +556,7 @@ async function runCategoryTests() {
       Product.countDocuments = origProductCount;
       Product.aggregate = origProductAggregate;
       Product.updateMany = origProductUpdateMany;
+      Product.find = origProductFind;
       Object.defineProperty(mongoose.connection, 'readyState', { value: originalReadyState, configurable: true });
     }
 

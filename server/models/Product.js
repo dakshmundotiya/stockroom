@@ -127,6 +127,26 @@ const productSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Monotonic notification reconciliation fence fields (updated with timestamps: false by reconciler)
+    alertRevision: {
+      type: Number,
+      default: 0,
+      min: [0, 'alertRevision cannot be negative'],
+    },
+    lastReconciledRevision: {
+      type: Number,
+      default: 0,
+      min: [0, 'lastReconciledRevision cannot be negative'],
+    },
+    lastReconciledSettingsRevision: {
+      type: Number,
+      default: 0,
+      min: [0, 'lastReconciledSettingsRevision cannot be negative'],
+    },
+    notificationReconciliationPending: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,
@@ -185,6 +205,15 @@ productSchema.index(
 
 // 4. Chronological indexing for recently added products
 productSchema.index({ createdAt: -1 });
+
+// 5. Valid compound partial index for O(pending) recovery worker scans (zero entries when idle)
+productSchema.index(
+  { notificationReconciliationPending: 1, _id: 1 },
+  {
+    name: 'idx_products_notif_pending',
+    partialFilterExpression: { notificationReconciliationPending: true },
+  }
+);
 
 const Product = mongoose.model('Product', productSchema);
 

@@ -311,7 +311,13 @@ export const ProductsPage = () => {
         }
       })
       .catch(() => {
-        // Ignore missing/archived deep link quietly
+        if (!cancelled) {
+          addToast({
+            type: 'info',
+            title: 'Product Unavailable',
+            message: 'This product may be archived or removed. Check Archived Products if needed.',
+          });
+        }
       })
       .finally(() => {
         if (!cancelled) {
@@ -328,7 +334,7 @@ export const ProductsPage = () => {
     return () => {
       cancelled = true;
     };
-  }, [linkedProductId, setSearchParams]);
+  }, [linkedProductId, setSearchParams, addToast]);
 
   const hasActiveFilters = Boolean(
     urlSearch ||

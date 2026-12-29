@@ -135,6 +135,41 @@ const settingsSchema = new mongoose.Schema(
         default: true,
       },
     },
+    // Notification & Low-Stock Alert Settings + Multi-Instance Concurrency Fence
+    notificationSettingsRevision: {
+      type: Number,
+      default: 0,
+      min: [0, 'notificationSettingsRevision cannot be negative'],
+    },
+    notificationFenceNonce: {
+      type: Number,
+      default: 0,
+      min: [0, 'notificationFenceNonce cannot be negative'],
+    },
+    notificationSettings: {
+      lowStockEnabled: {
+        type: Boolean,
+        default: true,
+      },
+      outOfStockEnabled: {
+        type: Boolean,
+        default: true,
+      },
+      restockEnabled: {
+        type: Boolean,
+        default: true,
+      },
+      retentionDays: {
+        type: Number,
+        default: 90,
+        min: [7, 'Retention days must be at least 7'],
+        max: [365, 'Retention days cannot exceed 365'],
+        validate: {
+          validator: Number.isInteger,
+          message: 'Retention days must be a whole integer',
+        },
+      },
+    },
   },
   {
     timestamps: true,

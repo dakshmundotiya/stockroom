@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Store, Sliders, Shield, Save, AlertCircle, RotateCw, FileText, ScanBarcode } from 'lucide-react';
+import { Store, Sliders, Shield, Save, AlertCircle, RotateCw, FileText, ScanBarcode, Bell, AlertTriangle } from 'lucide-react';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import Select from '../components/common/Select';
+import Modal from '../components/common/Modal';
 import Card, { CardHeader, CardTitle, CardContent, CardFooter } from '../components/common/Card';
 import { CardSkeleton } from '../components/common/Skeleton';
 import { useToast } from '../context/ToastContext';
@@ -11,6 +12,11 @@ import { useInventory } from '../context/InventoryContext';
 import settingsService from '../services/settingsService';
 import { INDIAN_STATE_OPTIONS, GSTIN_RE } from '../utils/indianStates';
 import { BARCODE_FORMAT_OPTIONS, LABEL_SIZE_OPTIONS } from '../utils/barcodeLabels';
+import {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  validateNotificationSettingsForm,
+  getDisabledNotificationCategories,
+} from '../utils/notifications';
 
 export const SettingsPage = () => {
   const { addToast } = useToast();
@@ -38,6 +44,13 @@ export const SettingsPage = () => {
   const [showQrOnLabels, setShowQrOnLabels] = useState(false);
   const [showSkuOnLabels, setShowSkuOnLabels] = useState(true);
   const [showPriceOnLabels, setShowPriceOnLabels] = useState(true);
+  const [lowStockEnabled, setLowStockEnabled] = useState(DEFAULT_NOTIFICATION_SETTINGS.lowStockEnabled);
+  const [outOfStockEnabled, setOutOfStockEnabled] = useState(DEFAULT_NOTIFICATION_SETTINGS.outOfStockEnabled);
+  const [restockEnabled, setRestockEnabled] = useState(DEFAULT_NOTIFICATION_SETTINGS.restockEnabled);
+  const [retentionDays, setRetentionDays] = useState(String(DEFAULT_NOTIFICATION_SETTINGS.retentionDays));
+  const [savedNotificationSettings, setSavedNotificationSettings] = useState(DEFAULT_NOTIFICATION_SETTINGS);
+  const [pendingDisabledCategories, setPendingDisabledCategories] = useState([]);
+  const [isDisableConfirmOpen, setIsDisableConfirmOpen] = useState(false);
   const [isSavingStore, setIsSavingStore] = useState(false);
   const [storeError, setStoreError] = useState('');
 
@@ -76,6 +89,18 @@ export const SettingsPage = () => {
         setShowQrOnLabels(Boolean(bc.showQrOnLabels));
         setShowSkuOnLabels(bc.showSkuOnLabels !== undefined ? Boolean(bc.showSkuOnLabels) : true);
         setShowPriceOnLabels(bc.showPriceOnLabels !== undefined ? Boolean(bc.showPriceOnLabels) : true);
+        const notif = res.data.notificationSettings || DEFAULT_NOTIFICATION_SETTINGS;
+        const normalizedNotif = {
+          lowStockEnabled: notif.lowStockEnabled !== undefined ? Boolean(notif.lowStockEnabled) : true,
+          outOfStockEnabled: notif.outOfStockEnabled !== undefined ? Boolean(notif.outOfStockEnabled) : true,
+          restockEnabled: notif.restockEnabled !== undefined ? Boolean(notif.restockEnabled) : true,
+          retentionDays: Number.isInteger(Number(notif.retentionDays)) ? Number(notif.retentionDays) : 90,
+        };
+        setLowStockEnabled(normalizedNotif.lowStockEnabled);
+        setOutOfStockEnabled(normalizedNotif.outOfStockEnabled);
+        setRestockEnabled(normalizedNotif.restockEnabled);
+        setRetentionDays(String(normalizedNotif.retentionDays));
+        setSavedNotificationSettings(normalizedNotif);
         setGlobalSettings(res.data);
       }
     } catch (err) {
@@ -94,6 +119,63 @@ export const SettingsPage = () => {
       setUsername(user.username);
     }
   }, [user?.username]);
+
+  const persistStoreSettings = async (notifPayload, thresholdNum, cleanGstin, parsedDefaultTax) => {
+    try {
+      setIsSavingStore(true);
+      const res = await settingsService.updateSettings({
+        shopName: shopName.trim(),
+        storeAddress: storeAddress.trim(),
+        currency,
+        defaultLowStockThreshold: thresholdNum,
+        defaultProductView,
+        taxSettings: {
+          gstEnabled,
+          registrationType,
+          legalBusinessName: legalBusinessName.trim(),
+          gstin: cleanGstin,
+          businessStateCode,
+          defaultPricingMode,
+          defaultTaxRate: parsedDefaultTax,
+        },
+        barcodeSettings: {
+          defaultFormat: barcodeFormat,
+          defaultLabelSize,
+          showQrOnLabels,
+          showSkuOnLabels,
+          showPriceOnLabels,
+        },
+        notificationSettings: notifPayload,
+      });
+      if (res?.data) {
+        setGlobalSettings(res.data);
+        const savedNotif = res.data.notificationSettings || notifPayload;
+        setSavedNotificationSettings({
+          lowStockEnabled: Boolean(savedNotif.lowStockEnabled),
+          outOfStockEnabled: Boolean(savedNotif.outOfStockEnabled),
+          restockEnabled: Boolean(savedNotif.restockEnabled),
+          retentionDays: Number(savedNotif.retentionDays ?? notifPayload.retentionDays),
+        });
+      }
+      setIsDisableConfirmOpen(false);
+      setPendingDisabledCategories([]);
+      addToast({
+        type: 'success',
+        title: 'Settings Saved',
+        message: res?.message || 'Store preferences saved to database.',
+      });
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Failed to save store settings.';
+      setStoreError(msg);
+      addToast({
+        type: 'error',
+        title: 'Save Failed',
+        message: msg,
+      });
+    } finally {
+      setIsSavingStore(false);
+    }
+  };
 
   const handleSaveStore = async (e) => {
     e.preventDefault();
@@ -140,50 +222,43 @@ export const SettingsPage = () => {
       return;
     }
 
-    try {
-      setIsSavingStore(true);
-      const res = await settingsService.updateSettings({
-        shopName: shopName.trim(),
-        storeAddress: storeAddress.trim(),
-        currency,
-        defaultLowStockThreshold: thresholdNum,
-        defaultProductView,
-        taxSettings: {
-          gstEnabled,
-          registrationType,
-          legalBusinessName: legalBusinessName.trim(),
-          gstin: cleanGstin,
-          businessStateCode,
-          defaultPricingMode,
-          defaultTaxRate: parsedDefaultTax,
-        },
-        barcodeSettings: {
-          defaultFormat: barcodeFormat,
-          defaultLabelSize,
-          showQrOnLabels,
-          showSkuOnLabels,
-          showPriceOnLabels,
-        },
-      });
-      if (res?.data) {
-        setGlobalSettings(res.data);
-      }
-      addToast({
-        type: 'success',
-        title: 'Settings Saved',
-        message: res?.message || 'Store preferences saved to database.',
-      });
-    } catch (err) {
-      const msg = err.response?.data?.message || 'Failed to save store settings.';
-      setStoreError(msg);
-      addToast({
-        type: 'error',
-        title: 'Save Failed',
-        message: msg,
-      });
-    } finally {
-      setIsSavingStore(false);
+    const notifCheck = validateNotificationSettingsForm({
+      lowStockEnabled,
+      outOfStockEnabled,
+      restockEnabled,
+      retentionDays,
+    });
+    if (!notifCheck.valid) {
+      setStoreError(notifCheck.error);
+      return;
     }
+
+    const disabling = getDisabledNotificationCategories(savedNotificationSettings, notifCheck.payload);
+    if (disabling.length > 0) {
+      setPendingDisabledCategories(disabling);
+      setIsDisableConfirmOpen(true);
+      return;
+    }
+
+    await persistStoreSettings(notifCheck.payload, thresholdNum, cleanGstin, parsedDefaultTax);
+  };
+
+  const handleConfirmDisableAndSave = async () => {
+    const thresholdNum = Number(defaultThreshold);
+    const cleanGstin = businessGstin.trim().toUpperCase();
+    const parsedDefaultTax = defaultTaxRate.trim() === '' ? null : Number(defaultTaxRate);
+    const notifCheck = validateNotificationSettingsForm({
+      lowStockEnabled,
+      outOfStockEnabled,
+      restockEnabled,
+      retentionDays,
+    });
+    if (!notifCheck.valid) {
+      setIsDisableConfirmOpen(false);
+      setStoreError(notifCheck.error);
+      return;
+    }
+    await persistStoreSettings(notifCheck.payload, thresholdNum, cleanGstin, parsedDefaultTax);
   };
 
   const handleSaveAccount = async (e) => {
@@ -558,6 +633,108 @@ export const SettingsPage = () => {
                   Internally generated 200-series EAN-13 codes are strictly for in-store identification and are not globally assigned GS1 manufacturer barcodes.
                 </p>
               </CardContent>
+            </Card>
+
+            {/* Notifications & Alerts Settings */}
+            <Card>
+              <CardHeader>
+                <div className="flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-primary-container" />
+                  <CardTitle>Notifications & Alert Preferences</CardTitle>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-2.5">
+                  <label className="flex items-start gap-2.5 p-3 rounded-lg bg-surface-canvas border border-border-default cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={lowStockEnabled}
+                      onChange={(e) => setLowStockEnabled(e.target.checked)}
+                      disabled={isSavingStore}
+                      className="mt-0.5 accent-[#24583e]"
+                    />
+                    <div className="text-body-sm">
+                      <span className="font-semibold text-on-surface block">Low-stock notifications</span>
+                      <span className="text-label-sm text-muted">
+                        Alert when an active product falls to or below its low-stock threshold.
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 p-3 rounded-lg bg-surface-canvas border border-border-default cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={outOfStockEnabled}
+                      onChange={(e) => setOutOfStockEnabled(e.target.checked)}
+                      disabled={isSavingStore}
+                      className="mt-0.5 accent-[#24583e]"
+                    />
+                    <div className="text-body-sm">
+                      <span className="font-semibold text-on-surface block">Out-of-stock notifications</span>
+                      <span className="text-label-sm text-muted">
+                        Alert when an active product reaches 0 units. Disabling suppresses alerts without falling back to low-stock.
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 p-3 rounded-lg bg-surface-canvas border border-border-default cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={restockEnabled}
+                      onChange={(e) => setRestockEnabled(e.target.checked)}
+                      disabled={isSavingStore}
+                      className="mt-0.5 accent-[#24583e]"
+                    />
+                    <div className="text-body-sm">
+                      <span className="font-semibold text-on-surface block">Restocked notifications</span>
+                      <span className="text-label-sm text-muted">
+                        Create a one-shot notice when a purchase receipt or positive stock adjustment replenishes a product above its threshold.
+                      </span>
+                    </div>
+                  </label>
+                </div>
+
+                {getDisabledNotificationCategories(savedNotificationSettings, {
+                  lowStockEnabled,
+                  outOfStockEnabled,
+                  restockEnabled,
+                }).length > 0 && (
+                  <div className="p-3 rounded-lg bg-[#fdf4e7] border border-[#f9e2b8] flex items-start gap-2 text-label-sm text-[#8a5200]">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      Saving will disable{' '}
+                      <strong>
+                        {getDisabledNotificationCategories(savedNotificationSettings, {
+                          lowStockEnabled,
+                          outOfStockEnabled,
+                          restockEnabled,
+                        }).join(', ')}
+                      </strong>
+                      . Active low-stock or out-of-stock alerts of disabled types will be resolved immediately.
+                    </span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                  <Input
+                    label="Resolved Notification Retention (Days)"
+                    type="number"
+                    min="7"
+                    max="365"
+                    step="1"
+                    value={retentionDays}
+                    onChange={(e) => setRetentionDays(e.target.value)}
+                    disabled={isSavingStore}
+                    helperText="Whole number between 7 and 365 days. Unresolved active alerts never expire."
+                    className="tabular-nums"
+                    required
+                  />
+                </div>
+
+                <p className="text-label-sm text-muted">
+                  Re-enabling a notification category applies only to future stock changes and does not retroactively recreate alerts for products that are already low or out of stock.
+                </p>
+              </CardContent>
               <CardFooter>
                 <span className="font-body-sm text-muted">
                   Stored persistently in MongoDB Atlas
@@ -574,6 +751,50 @@ export const SettingsPage = () => {
               </CardFooter>
             </Card>
           </form>
+
+          {/* Confirm disabling notification categories */}
+          <Modal
+            isOpen={isDisableConfirmOpen}
+            onClose={() => {
+              if (!isSavingStore) setIsDisableConfirmOpen(false);
+            }}
+            title="Disable notification categories?"
+            size="sm"
+            footer={
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={isSavingStore}
+                  onClick={() => setIsDisableConfirmOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  isLoading={isSavingStore}
+                  disabled={isSavingStore}
+                  onClick={handleConfirmDisableAndSave}
+                >
+                  Disable & Save
+                </Button>
+              </>
+            }
+          >
+            <div className="space-y-3 text-body-sm text-on-surface-variant">
+              <p>
+                You are disabling{' '}
+                <strong className="text-on-surface">
+                  {pendingDisabledCategories.join(', ')}
+                </strong>
+                .
+              </p>
+              <p>
+                Existing unresolved alerts of disabled types will be resolved automatically. If you re-enable them later, Stockroom will not retroactively recreate old alerts.
+              </p>
+            </div>
+          </Modal>
 
           {/* Owner Account & Security Form */}
           <form onSubmit={handleSaveAccount}>

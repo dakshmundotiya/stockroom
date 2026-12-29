@@ -18,6 +18,11 @@ import {
   ClipboardList,
   Users,
   Wallet,
+  Bell,
+  Check,
+  CheckCircle2,
+  ExternalLink,
+  Loader2,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -41,6 +46,13 @@ import { useToast } from '../context/ToastContext';
 import { useInventory } from '../context/InventoryContext';
 import { formatCurrency as formatMoney } from '../utils/currency';
 import dashboardService from '../services/dashboardService';
+import notificationService from '../services/notificationService';
+import {
+  NOTIFICATION_TYPE_META,
+  formatRelativeTime,
+  formatUnreadBadge,
+  getNotificationProductPath,
+} from '../utils/notifications';
 
 const STATUS_COLORS = {
   'in-stock': '#24583e',
@@ -134,6 +146,7 @@ export const DashboardPage = () => {
   const { addToast } = useToast();
   const {
     setSummary: setGlobalSummary,
+    setUnreadNotificationCount,
     currency,
     currencyMeta,
     formatCurrency,
@@ -145,6 +158,7 @@ export const DashboardPage = () => {
   const [overview, setOverview] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
+  const [markingNotifId, setMarkingNotifId] = useState(null);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -155,6 +169,9 @@ export const DashboardPage = () => {
         setOverview(res.data);
         if (res.data.summary) {
           setGlobalSummary(res.data.summary);
+        }
+        if (typeof res.data.unreadNotificationCount === 'number' && Number.isFinite(res.data.unreadNotificationCount)) {
+          setUnreadNotificationCount(res.data.unreadNotificationCount);
         }
       }
     } catch (err) {
@@ -168,7 +185,37 @@ export const DashboardPage = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [addToast, setGlobalSummary]);
+  }, [addToast, setGlobalSummary, setUnreadNotificationCount]);
+
+  const handleMarkNotificationRead = async (id) => {
+    if (!id || markingNotifId) return;
+    try {
+      setMarkingNotifId(id);
+      const res = await notificationService.markAsRead(id);
+      const nextCount = typeof res?.unreadCount === 'number' ? res.unreadCount : null;
+      setOverview((prev) => {
+        if (!prev) return prev;
+        const remaining = (prev.unreadNotifications || []).filter((n) => n.id !== id);
+        return {
+          ...prev,
+          unreadNotifications: remaining,
+          unreadNotificationCount:
+            nextCount !== null ? nextCount : Math.max(0, (prev.unreadNotificationCount || 0) - 1),
+        };
+      });
+      if (nextCount !== null) {
+        setUnreadNotificationCount(nextCount);
+      }
+    } catch (err) {
+      addToast({
+        type: 'error',
+        title: 'Action Failed',
+        message: err.response?.data?.message || 'Could not mark notification as read.',
+      });
+    } finally {
+      setMarkingNotifId(null);
+    }
+  };
 
   useEffect(() => {
     loadDashboard();
@@ -185,6 +232,9 @@ export const DashboardPage = () => {
   const recentProducts = overview?.recentProducts || [];
   const lowStockAlerts = overview?.lowStockAlerts || [];
   const recentActivity = overview?.recentActivity || [];
+  const unreadNotifications = (overview?.unreadNotifications || []).slice(0, 5);
+  const unreadNotificationCount = overview?.unreadNotificationCount || 0;
+  const unreadBadgeText = formatUnreadBadge(unreadNotificationCount);
 
   const nonZeroStatusData = stockDistribution.filter((item) => item.count > 0);
   const hasProducts = (summary?.totalProducts || 0) > 0;
@@ -1033,6 +1083,98 @@ export const DashboardPage = () => {
           </Card>
         </div>
       ) : null}
+
+      {/* Compact Recent Unread Notifications Panel (max 5) */}
+      {!isLoading && overview && (
+        <Card className="overflow-hidden">
+          <CardHeader>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Bell className="w-4 h-4 text-primary-container" />
+              <CardTitle>Recent Notifications</CardTitle>
+              {unreadBadgeText && (
+                <Badge variant="out-of-stock" size="sm" className="tabular-nums">
+                  {unreadBadgeText} unread
+                </Badge>
+              )}
+            </div>
+            <Link
+              to="/notifications"
+              className="text-label-sm text-primary-container hover:underline flex items-center gap-0.5 whitespace-nowrap"
+            >
+              View all <ChevronRight className="w-3.5 h-3.5" />
+            </Link>
+          </CardHeader>
+          <CardContent className="p-0">
+            {unreadNotifications.length === 0 ? (
+              <div className="p-5 flex items-center gap-3 text-body-sm text-muted">
+                <CheckCircle2 className="w-4 h-4 text-primary-container shrink-0" />
+                <span>You're all caught up — no unread stock notifications.</span>
+              </div>
+            ) : (
+              <div className="divide-y divide-border-default">
+                {unreadNotifications.map((n) => {
+                  const meta = NOTIFICATION_TYPE_META[n.type] || {
+                    label: n.type,
+                    badgeVariant: 'neutral',
+                    accentClass: 'text-on-surface-variant',
+                  };
+                  const productPath = getNotificationProductPath(n.productId);
+                  const isBusy = markingNotifId === n.id;
+
+                  return (
+                    <div
+                      key={n.id}
+                      className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-surface-canvas transition-colors"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Badge variant={meta.badgeVariant} size="sm">
+                            {meta.label}
+                          </Badge>
+                          <p className="text-body-sm font-semibold text-on-surface truncate">
+                            {n.title}
+                          </p>
+                          <span className="text-label-sm text-muted whitespace-nowrap tabular-nums">
+                            {formatRelativeTime(n.createdAt)}
+                          </span>
+                        </div>
+                        <p className="text-label-sm text-on-surface-variant truncate">
+                          {n.message}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {productPath && (
+                          <Link
+                            to={productPath}
+                            className="inline-flex items-center gap-1 text-label-sm font-medium text-on-surface-variant hover:text-primary-container whitespace-nowrap"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Product</span>
+                          </Link>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleMarkNotificationRead(n.id)}
+                          disabled={Boolean(markingNotifId)}
+                          className="inline-flex items-center gap-1 text-label-sm font-medium text-primary-container hover:underline disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5" />
+                          )}
+                          <span>Mark read</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 };

@@ -1,5 +1,11 @@
 const mongoose = require('mongoose');
 const { Category, Product } = require('../models');
+const notifications = require('../utils/notifications');
+
+// Bounded inline reconciliation cap for large category renames.
+// Products beyond this limit already have notificationReconciliationPending=true
+// set atomically and are drained safely by the indexed RECOVERY_WORKER in chunks.
+const MAX_INLINE_CATEGORY_RECONCILE = 250;
 
 /**
  * Utility to escape special characters for RegExp matching
@@ -400,6 +406,8 @@ const updateCategory = async (req, res, next) => {
       isTransactionActive = false;
     }
 
+    let affectedProductIds = [];
+
     try {
       // 1. Save Category document
       if (isTransactionActive) {
@@ -408,19 +416,45 @@ const updateCategory = async (req, res, next) => {
         await category.save();
       }
 
-      // 2. Cascade rename to all associated Product documents
+      // 2. Cascade rename + revision/pending flags to all associated Product documents
       if (nameChanged) {
+        const productUpdateDoc = {
+          $set: {
+            category: targetName,
+            notificationReconciliationPending: true,
+          },
+          $inc: { alertRevision: 1 },
+        };
+
+        const captureAffectedIds = async () => {
+          // Capture deterministic bounded affected IDs BEFORE updateMany (while still matching oldName)
+          let idQuery = Product.find({ category: oldName })
+            .select('_id')
+            .sort({ _id: 1 })
+            .limit(MAX_INLINE_CATEGORY_RECONCILE);
+          if (isTransactionActive && idQuery && typeof idQuery.session === 'function') {
+            idQuery = idQuery.session(session);
+          }
+          const matchedDocs =
+            idQuery && typeof idQuery.lean === 'function' ? await idQuery.lean() : await idQuery;
+          return (Array.isArray(matchedDocs) ? matchedDocs : [])
+            .map((d) => String(d._id || d.id))
+            .filter(Boolean);
+        };
+
         if (isTransactionActive) {
+          affectedProductIds = await captureAffectedIds();
           await Product.updateMany(
             { category: oldName },
-            { $set: { category: targetName } },
+            productUpdateDoc,
             { session }
           );
         } else {
           try {
+            affectedProductIds = await captureAffectedIds();
             await Product.updateMany(
               { category: oldName },
-              { $set: { category: targetName } }
+              productUpdateDoc
             );
           } catch (cascadeError) {
             // Compensating Rollback: Revert category name and description
@@ -462,6 +496,20 @@ const updateCategory = async (req, res, next) => {
         } catch (endErr) {
           console.error('Error ending transaction session:', endErr);
         }
+      }
+    }
+
+    // 4. Post-commit chunked reconciliation (only after successful rename commit)
+    // Any overflow products beyond MAX_INLINE_CATEGORY_RECONCILE remain pending for RECOVERY_WORKER.
+    if (nameChanged && affectedProductIds.length > 0) {
+      try {
+        await notifications.safeReconcileProductAlerts(affectedProductIds, {
+          source: 'CATEGORY_RENAME',
+          referenceId: String(category._id),
+          allowNewAlerts: true,
+        });
+      } catch (notifErr) {
+        console.error('[Category Rename Post-Commit Notification Error]', notifErr?.message || 'Unknown error');
       }
     }
 

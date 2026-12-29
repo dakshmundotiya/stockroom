@@ -10,6 +10,11 @@ const app = require('../app');
 const { Supplier, Purchase, Product, Counter, StockTransaction } = require('../models');
 const supplierController = require('../controllers/supplierController');
 const purchaseController = require('../controllers/purchaseController');
+const notifications = require('../utils/notifications');
+
+// Stub post-commit notification hooks in offline mocked unit suite (real engine tested in testNotifications.js)
+notifications.safeReconcileProductAlerts = async () => ({ failed: false, reconciledCount: 0, skippedCount: 0 });
+notifications.emitRestockedNotifications = async () => ({ createdCount: 0, skippedCount: 0, failedCount: 0 });
 
 console.log('=== Running Phase 16 Suppliers & Purchase Management Test Suite ===\n');
 

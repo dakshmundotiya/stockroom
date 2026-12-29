@@ -8,6 +8,7 @@
     "dev": "nodemon server.js",
     "seed:admin": "node scripts/seedAdmin.js",
     "seed:categories": "node scripts/seedCategories.js",
+    "migrate:notifications": "node scripts/migrateNotifications.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

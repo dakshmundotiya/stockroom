@@ -1,8 +1,16 @@
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
-const { Settings, User, Sale } = require('../models');
+const { Settings, User, Sale, Notification } = require('../models');
 const { validateTaxSettings } = require('../utils/tax');
 const { DEFAULT_BARCODE_SETTINGS, validateBarcodeSettings } = require('../utils/barcode');
+const {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  validateNotificationSettings,
+  normalizeNotificationSettings,
+} = require('../utils/notifications');
+const { runInTransaction } = require('../utils/transaction');
+
+const MS_PER_DAY = 86400000;
 
 const DEFAULT_TAX_SETTINGS = {
   gstEnabled: false,
@@ -23,6 +31,7 @@ const DEFAULT_SETTINGS = {
   defaultProductView: 'table',
   taxSettings: DEFAULT_TAX_SETTINGS,
   barcodeSettings: DEFAULT_BARCODE_SETTINGS,
+  notificationSettings: DEFAULT_NOTIFICATION_SETTINGS,
 };
 
 const VALID_CURRENCIES = ['INR', 'USD'];
@@ -68,12 +77,15 @@ const serializeBarcodeSettings = (bc) => ({
       : DEFAULT_BARCODE_SETTINGS.showPriceOnLabels,
 });
 
+const serializeNotificationSettings = (ns) => normalizeNotificationSettings(ns);
+
 const serializeSettings = (doc) => {
   if (!doc) {
     return {
       ...DEFAULT_SETTINGS,
       taxSettings: { ...DEFAULT_TAX_SETTINGS },
       barcodeSettings: { ...DEFAULT_BARCODE_SETTINGS },
+      notificationSettings: { ...DEFAULT_NOTIFICATION_SETTINGS },
       updatedAt: null,
     };
   }
@@ -85,6 +97,7 @@ const serializeSettings = (doc) => {
     defaultProductView: doc.defaultProductView || DEFAULT_SETTINGS.defaultProductView,
     taxSettings: serializeTaxSettings(doc.taxSettings),
     barcodeSettings: serializeBarcodeSettings(doc.barcodeSettings),
+    notificationSettings: serializeNotificationSettings(doc.notificationSettings),
     updatedAt: doc.updatedAt || null,
   };
 };
@@ -120,6 +133,7 @@ const updateSettings = async (req, res, next) => {
       defaultProductView,
       taxSettings,
       barcodeSettings,
+      notificationSettings,
     } = req.body || {};
 
     const updates = {};
@@ -193,8 +207,28 @@ const updateSettings = async (req, res, next) => {
     if (!ensureDbConnected(res)) return;
 
     let existingSettings = null;
-    if (updates.currency !== undefined || taxSettings !== undefined || barcodeSettings !== undefined) {
+    if (
+      updates.currency !== undefined ||
+      taxSettings !== undefined ||
+      barcodeSettings !== undefined ||
+      notificationSettings !== undefined
+    ) {
       existingSettings = await Settings.findOne({ singletonKey: 'default' });
+    }
+
+    // Validate notification & low-stock alert settings
+    if (notificationSettings !== undefined) {
+      const notifCheck = validateNotificationSettings(
+        notificationSettings,
+        existingSettings?.notificationSettings || DEFAULT_NOTIFICATION_SETTINGS
+      );
+      if (notifCheck.error) {
+        return res.status(400).json({
+          success: false,
+          error: 'InvalidNotificationSettings',
+          message: notifCheck.error,
+        });
+      }
     }
 
     // Validate barcode & label printing preferences
@@ -266,11 +300,69 @@ const updateSettings = async (req, res, next) => {
       }
     }
 
-    const updated = await Settings.findOneAndUpdate(
-      { singletonKey: 'default' },
-      { $set: updates, $setOnInsert: { singletonKey: 'default' } },
-      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
-    );
+    let updated;
+
+    if (notificationSettings !== undefined) {
+      // Transactional path: behavior changes bump notificationSettingsRevision and
+      // atomically resolve disabled active alert types inside the same transaction.
+      // Retention-only changes never increment notificationSettingsRevision.
+      // Re-enabling never touches Product or generates retroactive alerts.
+      updated = await runInTransaction(async (session) => {
+        const currentDoc = await Settings.findOne({ singletonKey: 'default' }).session(session);
+        const txCheck = validateNotificationSettings(
+          notificationSettings,
+          currentDoc?.notificationSettings || DEFAULT_NOTIFICATION_SETTINGS
+        );
+
+        if (txCheck.error) {
+          const err = new Error(txCheck.error);
+          err.statusCode = 400;
+          err.errorType = 'InvalidNotificationSettings';
+          throw err;
+        }
+
+        const txSet = {
+          ...updates,
+          'notificationSettings.lowStockEnabled': txCheck.value.lowStockEnabled,
+          'notificationSettings.outOfStockEnabled': txCheck.value.outOfStockEnabled,
+          'notificationSettings.restockEnabled': txCheck.value.restockEnabled,
+          'notificationSettings.retentionDays': txCheck.value.retentionDays,
+        };
+
+        const updateDoc = {
+          $set: txSet,
+          $setOnInsert: { singletonKey: 'default' },
+        };
+
+        if (txCheck.behaviorChanged) {
+          updateDoc.$inc = { notificationSettingsRevision: 1 };
+        }
+
+        const savedDoc = await Settings.findOneAndUpdate(
+          { singletonKey: 'default' },
+          updateDoc,
+          { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true, session }
+        );
+
+        if (txCheck.disabledTypes.length > 0) {
+          const now = new Date();
+          const expiresAt = new Date(now.getTime() + txCheck.value.retentionDays * MS_PER_DAY);
+          await Notification.updateMany(
+            { type: { $in: txCheck.disabledTypes }, isActive: true },
+            { $set: { isActive: false, resolvedAt: now, expiresAt } },
+            { session }
+          );
+        }
+
+        return savedDoc;
+      });
+    } else {
+      updated = await Settings.findOneAndUpdate(
+        { singletonKey: 'default' },
+        { $set: updates, $setOnInsert: { singletonKey: 'default' } },
+        { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+      );
+    }
 
     res.status(200).json({
       success: true,
@@ -278,6 +370,13 @@ const updateSettings = async (req, res, next) => {
       data: serializeSettings(updated),
     });
   } catch (error) {
+    if (error && error.statusCode) {
+      return res.status(error.statusCode).json({
+        success: false,
+        error: error.errorType || 'SettingsError',
+        message: error.message,
+      });
+    }
     next(error);
   }
 };

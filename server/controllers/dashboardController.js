@@ -9,6 +9,7 @@ const { computeSalesSummary } = require('./saleController');
 const { computePurchaseSummary } = require('./purchaseController');
 const { computeCustomerSummary } = require('./customerController');
 const { computeProfitSummary } = require('../utils/profit');
+const { fetchDashboardUnreadNotifications } = require('./notificationController');
 
 const DEFAULT_LOW_STOCK_THRESHOLD = 5;
 
@@ -115,7 +116,19 @@ const getDashboardOverview = async (req, res, next) => {
       },
     };
 
-    const [summary, recentProductDocs, alertProductDocs, recentTxDocs, salesSummary, purchaseSummary, customerSummary, profitSummary] = await Promise.all([
+    const userId = req?.user?._id || req?.user?.id || null;
+
+    const [
+      summary,
+      recentProductDocs,
+      alertProductDocs,
+      recentTxDocs,
+      salesSummary,
+      purchaseSummary,
+      customerSummary,
+      profitSummary,
+      notificationOverview,
+    ] = await Promise.all([
       computeActiveInventorySummary(),
       Product.find(activeFilter).sort({ createdAt: -1, _id: -1 }).limit(5),
       Product.find(lowOrOutFilter).sort({ quantity: 1, name: 1 }).limit(6),
@@ -128,6 +141,7 @@ const getDashboardOverview = async (req, res, next) => {
       computePurchaseSummary(),
       computeCustomerSummary(),
       computeProfitSummary(req?.query?.tzOffset),
+      fetchDashboardUnreadNotifications(userId, 5),
     ]);
 
     const categoryDistribution = await computeCategoryDistribution(summary.totalStockUnits);
@@ -162,6 +176,8 @@ const getDashboardOverview = async (req, res, next) => {
         recentProducts: recentProductDocs.map(serializeProduct),
         lowStockAlerts: alertProductDocs.map(serializeProduct),
         recentActivity: recentTxDocs.map(serializeTransaction),
+        unreadNotifications: notificationOverview.unreadNotifications,
+        unreadNotificationCount: notificationOverview.unreadNotificationCount,
       },
     });
   } catch (error) {

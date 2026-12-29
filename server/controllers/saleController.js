@@ -3,6 +3,7 @@ const { Product, Sale, Customer, Counter, StockTransaction, Settings } = require
 const { runInTransaction } = require('../utils/transaction');
 const { calculateSaleTaxes } = require('../utils/tax');
 const { isValidStateCode } = require('../utils/indianStates');
+const notifications = require('../utils/notifications');
 
 const PAYMENT_METHODS = Sale.PAYMENT_METHODS || ['CASH', 'UPI', 'CARD', 'OTHER'];
 const DEFAULT_PAGE = 1;
@@ -426,7 +427,10 @@ const createSale = async (req, res, next) => {
             isArchived: { $ne: true },
             quantity: { $gte: item.quantity },
           },
-          { $inc: { quantity: -item.quantity } },
+          {
+            $inc: { quantity: -item.quantity, alertRevision: 1 },
+            $set: { notificationReconciliationPending: true },
+          },
           { session, returnDocument: 'after' }
         );
 
@@ -545,6 +549,22 @@ const createSale = async (req, res, next) => {
 
       return saleDoc;
     });
+
+    // Post-commit alert reconciliation only (SALES never create RESTOCKED notifications)
+    try {
+      const affectedProductIds = Array.from(
+        new Set((createdSale.items || []).map((item) => String(item.productId)))
+      );
+      if (affectedProductIds.length > 0) {
+        await notifications.safeReconcileProductAlerts(affectedProductIds, {
+          source: 'SALE',
+          referenceId: createdSale.invoiceNumber,
+          allowNewAlerts: true,
+        });
+      }
+    } catch (notifErr) {
+      console.error('[Sale Post-Commit Notification Error]', notifErr?.message || 'Unknown error');
+    }
 
     const populated = await Sale.findById(createdSale._id).populate('createdBy', 'username email');
 

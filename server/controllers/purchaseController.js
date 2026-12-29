@@ -2,6 +2,9 @@ const mongoose = require('mongoose');
 const { Purchase, Supplier, Product, Counter, StockTransaction } = require('../models');
 const { runInTransaction } = require('../utils/transaction');
 const { parseDateRange } = require('../utils/dateRange');
+const notifications = require('../utils/notifications');
+
+const DEFAULT_LOW_STOCK_THRESHOLD = notifications.DEFAULT_LOW_STOCK_THRESHOLD || 5;
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -559,7 +562,7 @@ const receivePurchase = async (req, res, next) => {
     const receivedBy = req.user?._id || req.user?.id || null;
     const receivedAt = new Date();
 
-    const receivedPurchase = await runInTransaction(async (session) => {
+    const { receivedPurchase, restockEvents } = await runInTransaction(async (session) => {
       // Idempotency guard for retried receive requests
       if (receiveRequestId) {
         const dup = await Purchase.findOne({ receiveRequestId }).session(session);
@@ -600,6 +603,7 @@ const receivePurchase = async (req, res, next) => {
 
       const updatedItems = [];
       const txPayloads = [];
+      const pendingRestockEvents = [];
 
       for (const item of claimed.items) {
         const product = await Product.findById(item.productId).session(session);
@@ -626,16 +630,33 @@ const receivePurchase = async (req, res, next) => {
         const newQty = prevQty + recQty;
         const newCostPrice = calculateWeightedAverageCost(prevQty, prevCost, recQty, recUnitCost);
 
-        await Product.findByIdAndUpdate(
+        const updatedProduct = await Product.findByIdAndUpdate(
           product._id,
           {
             $set: {
               quantity: newQty,
               costPrice: newCostPrice,
+              notificationReconciliationPending: true,
             },
+            $inc: { alertRevision: 1 },
           },
           { session, returnDocument: 'after' }
         );
+
+        pendingRestockEvents.push({
+          committed: true,
+          source: 'PURCHASE',
+          sourceId: String(claimed._id),
+          referenceId: claimed.purchaseNumber,
+          productId: String(product._id),
+          productName: product.name,
+          sku: product.sku || '',
+          category: product.category || '',
+          previousQuantity: prevQty,
+          newQuantity: newQty,
+          thresholdUsed: product.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD,
+          alertRevision: Number(updatedProduct?.alertRevision ?? (Number(product.alertRevision ?? 0) + 1)),
+        });
 
         updatedItems.push({
           productId: item.productId,
@@ -674,8 +695,25 @@ const receivePurchase = async (req, res, next) => {
 
       await StockTransaction.insertMany(txPayloads, { session });
 
-      return finalDoc;
+      return { receivedPurchase: finalDoc, restockEvents: pendingRestockEvents };
     });
+
+    // Post-commit alert reconciliation & RESTOCKED notices (never fails committed receipt)
+    try {
+      const affectedProductIds = Array.from(
+        new Set(restockEvents.map((ev) => String(ev.productId)))
+      );
+      if (affectedProductIds.length > 0) {
+        await notifications.safeReconcileProductAlerts(affectedProductIds, {
+          source: 'PURCHASE',
+          referenceId: receivedPurchase.purchaseNumber,
+          allowNewAlerts: true,
+        });
+        await notifications.emitRestockedNotifications(restockEvents);
+      }
+    } catch (notifErr) {
+      console.error('[Purchase Post-Commit Notification Error]', notifErr?.message || 'Unknown error');
+    }
 
     const populated = await Purchase.findById(receivedPurchase._id)
       .populate('createdBy', 'username email')

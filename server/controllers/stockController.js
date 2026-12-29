@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const { Product, StockTransaction } = require('../models');
 const { runInTransaction } = require('../utils/transaction');
+const notifications = require('../utils/notifications');
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -339,8 +340,14 @@ const adjustStock = async (req, res, next) => {
       const updatedProduct = await Product.findOneAndUpdate(
         updateFilter,
         normalizedAction === 'SET'
-          ? { $set: { quantity: newQuantity } }
-          : { $inc: { quantity: changeAmount } },
+          ? {
+              $set: { quantity: newQuantity, notificationReconciliationPending: true },
+              $inc: { alertRevision: 1 },
+            }
+          : {
+              $inc: { quantity: changeAmount, alertRevision: 1 },
+              $set: { notificationReconciliationPending: true },
+            },
         { new: true, runValidators: true, session }
       );
 
@@ -368,8 +375,47 @@ const adjustStock = async (req, res, next) => {
         { session }
       );
 
-      return { updatedProduct, transaction };
+      return {
+        updatedProduct,
+        transaction,
+        previousQuantity,
+        newQuantity,
+        changeAmount,
+        thresholdUsed: product.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD,
+      };
     });
+
+    // Post-commit notification reconciliation & RESTOCKED notice (never fails committed adjustment)
+    try {
+      const pid = String(result.updatedProduct._id);
+      const txId = String(result.transaction._id);
+      await notifications.safeReconcileProductAlerts([pid], {
+        source: 'STOCK_ADJUSTMENT',
+        referenceId: txId,
+        allowNewAlerts: true,
+      });
+
+      if (result.changeAmount > 0) {
+        await notifications.emitRestockedNotifications([
+          {
+            committed: true,
+            source: 'STOCK_ADJUSTMENT',
+            sourceId: txId,
+            referenceId: txId,
+            productId: pid,
+            productName: result.updatedProduct.name,
+            sku: result.updatedProduct.sku || '',
+            category: result.updatedProduct.category || '',
+            previousQuantity: result.previousQuantity,
+            newQuantity: result.newQuantity,
+            thresholdUsed: result.thresholdUsed,
+            alertRevision: Number(result.updatedProduct.alertRevision ?? 0),
+          },
+        ]);
+      }
+    } catch (notifErr) {
+      console.error('[Stock Post-Commit Notification Error]', notifErr?.message || 'Unknown error');
+    }
 
     const txObj = serializeTransaction(result.transaction);
     txObj.product = {

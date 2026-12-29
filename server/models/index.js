@@ -9,6 +9,7 @@ const Supplier = require('./Supplier');
 const Purchase = require('./Purchase');
 const Customer = require('./Customer');
 const Expense = require('./Expense');
+const Notification = require('./Notification');
 
 module.exports = {
   User,
@@ -22,4 +23,5 @@ module.exports = {
   Purchase,
   Customer,
   Expense,
+  Notification,
 };

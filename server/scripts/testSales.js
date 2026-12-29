@@ -9,6 +9,11 @@ process.env.COOKIE_NAME = 'stockroom_token';
 const app = require('../app');
 const { Sale, Counter, Product, Customer, StockTransaction, Settings } = require('../models');
 const saleController = require('../controllers/saleController');
+const notifications = require('../utils/notifications');
+
+// Stub post-commit notification hooks in offline mocked unit suite (real engine tested in testNotifications.js)
+notifications.safeReconcileProductAlerts = async () => ({ failed: false, reconciledCount: 0, skippedCount: 0 });
+notifications.emitRestockedNotifications = async () => ({ createdCount: 0, skippedCount: 0, failedCount: 0 });
 
 console.log('=== Running Phase 14 Sales & Billing (POS) Test Suite ===\n');
 

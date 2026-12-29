@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import stockService from '../services/stockService';
 import settingsService from '../services/settingsService';
+import notificationService from '../services/notificationService';
 import { useAuth } from './AuthContext';
 import {
   normalizeCurrency,
@@ -30,6 +31,25 @@ export const InventoryProvider = ({ children }) => {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [isLoadingSummary, setIsLoadingSummary] = useState(false);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+
+  const refreshUnreadCount = useCallback(async () => {
+    if (!isAuthenticated) {
+      setUnreadNotificationCount(0);
+      return null;
+    }
+    try {
+      const res = await notificationService.getUnreadCount();
+      const count = Number(res?.data?.unreadCount);
+      if (Number.isFinite(count) && count >= 0) {
+        setUnreadNotificationCount(count);
+        return count;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }, [isAuthenticated]);
 
   const refreshSummary = useCallback(async () => {
     if (!isAuthenticated) {
@@ -75,12 +95,37 @@ export const InventoryProvider = ({ children }) => {
     if (isAuthenticated) {
       refreshSummary();
       refreshSettings();
+      refreshUnreadCount();
     } else {
       setSummary(null);
       setSettings(DEFAULT_SETTINGS);
       setSettingsLoaded(false);
+      setUnreadNotificationCount(0);
     }
-  }, [isAuthenticated, refreshSummary, refreshSettings]);
+  }, [isAuthenticated, refreshSummary, refreshSettings, refreshUnreadCount]);
+
+  // Single centralized periodic poll for unread notification count (60s, paused when tab hidden)
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshUnreadCount();
+      }
+    }, 60000);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshUnreadCount();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [isAuthenticated, refreshUnreadCount]);
 
   // Keep browser tab title aligned with the persisted store name
   useEffect(() => {
@@ -125,6 +170,9 @@ export const InventoryProvider = ({ children }) => {
         isLoadingSummary,
         refreshSummary,
         refreshSettings,
+        unreadNotificationCount,
+        setUnreadNotificationCount,
+        refreshUnreadCount,
       }}
     >
       {children}

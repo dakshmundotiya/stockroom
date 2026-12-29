@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const { Product, Category, StockTransaction, Counter, Settings } = require('../models');
 const cloudinaryConfig = require('../config/cloudinary');
 const { runInTransaction } = require('../utils/transaction');
+const notifications = require('../utils/notifications');
 const {
   validateHsnSac,
   validateGstRate,
@@ -628,6 +629,8 @@ const createProduct = async (req, res, next) => {
       description: cleanDescription,
       imageUrl: cleanImageUrl,
       imagePublicId: null,
+      alertRevision: 1,
+      notificationReconciliationPending: true,
     };
 
     if (normalizedSkuValue !== undefined) {
@@ -666,6 +669,17 @@ const createProduct = async (req, res, next) => {
       openingTransaction = created.tx;
     } else {
       product = await Product.create(payload);
+    }
+
+    // Post-commit alert reconciliation only (PRODUCT_CREATE never emits RESTOCKED)
+    try {
+      await notifications.safeReconcileProductAlerts([String(product._id)], {
+        source: 'PRODUCT_CREATE',
+        referenceId: String(product._id),
+        allowNewAlerts: true,
+      });
+    } catch (notifErr) {
+      console.error('[Product Create Post-Commit Notification Error]', notifErr?.message || 'Unknown error');
     }
 
     res.status(201).json({
@@ -1016,6 +1030,26 @@ const updateProduct = async (req, res, next) => {
       });
     }
 
+    // Track notification-relevant field changes ONLY (ignore price, description, image, barcode, tax edits)
+    const nameChanged =
+      setUpdates.name !== undefined && setUpdates.name !== existingProduct.name;
+    const categoryChanged =
+      setUpdates.category !== undefined && setUpdates.category !== existingProduct.category;
+    const thresholdChanged =
+      setUpdates.lowStockThreshold !== undefined &&
+      setUpdates.lowStockThreshold !== existingProduct.lowStockThreshold;
+    const skuCleared = unsetUpdates.sku === 1 && Boolean(existingProduct.sku);
+    const skuChanged =
+      setUpdates.sku !== undefined && setUpdates.sku !== (existingProduct.sku || undefined);
+    const isNotifRelevantChange =
+      nameChanged || categoryChanged || thresholdChanged || skuCleared || skuChanged;
+
+    if (isNotifRelevantChange) {
+      updateDoc.$set = updateDoc.$set || {};
+      updateDoc.$set.notificationReconciliationPending = true;
+      updateDoc.$inc = { alertRevision: 1 };
+    }
+
     const queryFilter = { _id: id };
     if (updatedAt !== undefined && updatedAt !== null && updatedAt !== '') {
       const parsedDate = new Date(updatedAt);
@@ -1036,6 +1070,19 @@ const updateProduct = async (req, res, next) => {
         error: 'ConflictError',
         message: 'This product was modified concurrently. Please refresh and try again.',
       });
+    }
+
+    // Post-commit alert reconciliation when relevant fields changed (never emits RESTOCKED)
+    if (isNotifRelevantChange) {
+      try {
+        await notifications.safeReconcileProductAlerts([String(updatedProduct._id)], {
+          source: 'THRESHOLD_UPDATE',
+          referenceId: String(updatedProduct._id),
+          allowNewAlerts: true,
+        });
+      } catch (notifErr) {
+        console.error('[Product Update Post-Commit Notification Error]', notifErr?.message || 'Unknown error');
+      }
     }
 
     res.status(200).json({
@@ -1088,7 +1135,14 @@ const deleteProduct = async (req, res, next) => {
     const archivedAt = new Date();
     const archivedProduct = await Product.findByIdAndUpdate(
       id,
-      { $set: { isArchived: true, archivedAt } },
+      {
+        $set: {
+          isArchived: true,
+          archivedAt,
+          notificationReconciliationPending: true,
+        },
+        $inc: { alertRevision: 1 },
+      },
       { new: true, runValidators: true }
     );
 
@@ -1098,6 +1152,17 @@ const deleteProduct = async (req, res, next) => {
         error: 'ProductNotFound',
         message: `Product with ID "${id}" was not found.`,
       });
+    }
+
+    // Post-commit alert reconciliation resolves active alerts for archived products
+    try {
+      await notifications.safeReconcileProductAlerts([String(archivedProduct._id)], {
+        source: 'PRODUCT_ARCHIVE',
+        referenceId: String(archivedProduct._id),
+        allowNewAlerts: true,
+      });
+    } catch (notifErr) {
+      console.error('[Product Archive Post-Commit Notification Error]', notifErr?.message || 'Unknown error');
     }
 
     // Preserve all historical StockTransaction entries for audit integrity
@@ -1448,7 +1513,9 @@ const restoreProduct = async (req, res, next) => {
           isArchived: false,
           archivedAt: null,
           category: validCategory.name,
+          notificationReconciliationPending: true,
         },
+        $inc: { alertRevision: 1 },
       },
       { new: true, runValidators: true }
     );
@@ -1459,6 +1526,17 @@ const restoreProduct = async (req, res, next) => {
         error: 'ProductNotFound',
         message: `Product with ID "${id}" was not found.`,
       });
+    }
+
+    // Post-commit alert reconciliation only (PRODUCT_RESTORE never emits RESTOCKED)
+    try {
+      await notifications.safeReconcileProductAlerts([String(restoredProduct._id)], {
+        source: 'PRODUCT_RESTORE',
+        referenceId: String(restoredProduct._id),
+        allowNewAlerts: true,
+      });
+    } catch (notifErr) {
+      console.error('[Product Restore Post-Commit Notification Error]', notifErr?.message || 'Unknown error');
     }
 
     res.status(200).json({

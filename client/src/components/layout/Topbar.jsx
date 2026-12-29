@@ -3,7 +3,6 @@ import { useLocation, useNavigate, Link } from 'react-router-dom';
 import {
   Menu,
   Search,
-  Bell,
   Plus,
   ChevronRight,
   Package,
@@ -11,8 +10,8 @@ import {
 } from 'lucide-react';
 import { Button } from '../common/Button';
 import Badge from '../common/Badge';
+import NotificationCenter from './NotificationCenter';
 import { useAuth } from '../../context/AuthContext';
-import { useInventory } from '../../context/InventoryContext';
 import productService from '../../services/productService';
 
 const STATUS_LABELS = {
@@ -28,7 +27,6 @@ export const Topbar = ({ onToggleSidebar, onQuickAdd }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { summary } = useInventory();
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
@@ -65,6 +63,8 @@ export const Topbar = ({ onToggleSidebar, onQuickAdd }) => {
         return 'Categories';
       case '/low-stock':
         return 'Low Stock Alerts';
+      case '/notifications':
+        return 'Notifications';
       case '/transactions':
         return 'Stock Ledger';
       case '/archived':
@@ -147,7 +147,6 @@ export const Topbar = ({ onToggleSidebar, onQuickAdd }) => {
   };
 
   const pageTitle = getPageTitle(location.pathname);
-  const alertCount = (summary?.lowStockCount || 0) + (summary?.outOfStockCount || 0);
   const initials = user?.username
     ? user.username
         .split(' ')
@@ -255,17 +254,8 @@ export const Topbar = ({ onToggleSidebar, onQuickAdd }) => {
           )}
         </div>
 
-        {/* Notifications / Alerts Link */}
-        <Link
-          to="/low-stock"
-          className="relative p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high rounded transition-colors"
-          title={alertCount > 0 ? `${alertCount} stock alert(s)` : 'No stock alerts'}
-        >
-          <Bell className="w-4 h-4" />
-          {alertCount > 0 && (
-            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-error ring-2 ring-surface-container-lowest" />
-          )}
-        </Link>
+        {/* Notifications Bell & Dropdown */}
+        <NotificationCenter />
 
         {/* Vertical Divider */}
         <div className="h-4 w-px bg-border-default hidden sm:block" />
