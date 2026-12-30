@@ -22,6 +22,8 @@ services:
         value: production
       - key: SERVE_CLIENT_DIST
         value: "true"
+      - key: CLIENT_URL
+        value: https://stockroom-y5y8.onrender.com
       - key: TRUST_PROXY
         value: "1"
       - key: COOKIE_SECURE

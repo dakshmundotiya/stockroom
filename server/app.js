@@ -61,26 +61,77 @@ app.use((req, res, next) => {
   next();
 });
 
-// CORS Configuration
-const allowedOrigins = [
-  process.env.CLIENT_URL,
-  ...(process.env.NODE_ENV !== 'production' ? ['http://localhost:5173', 'http://127.0.0.1:5173'] : []),
-].filter(Boolean);
+/**
+ * Normalize an origin string (e.g. strip trailing slashes/paths) for exact comparison.
+ * Returns null for empty or invalid URLs.
+ */
+const normalizeOrigin = (raw) => {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(trimmed).origin;
+  } catch {
+    return null;
+  }
+};
 
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      // Allow requests with no origin (curl, mobile, server-to-server) or matching allowed origins
-      if (!origin || allowedOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-      return callback(new Error(`Origin "${origin}" is not permitted by CORS policy.`));
-    },
+/**
+ * Build the exact-match CORS allowlist from environment configuration.
+ * - Supports CLIENT_URL (single origin or comma-separated list)
+ * - Automatically includes Render's RENDER_EXTERNAL_URL when deployed on Render
+ * - Includes localhost Vite dev origins strictly outside production
+ * Never returns a wildcard "*".
+ */
+const buildAllowedOrigins = (env = process.env) => {
+  const candidates = [];
+  if (typeof env?.CLIENT_URL === 'string') {
+    candidates.push(...env.CLIENT_URL.split(','));
+  }
+  if (typeof env?.RENDER_EXTERNAL_URL === 'string') {
+    candidates.push(env.RENDER_EXTERNAL_URL);
+  }
+  if (env?.NODE_ENV !== 'production') {
+    candidates.push('http://localhost:5173', 'http://127.0.0.1:5173');
+  }
+
+  const origins = new Set();
+  for (const entry of candidates) {
+    const normalized = normalizeOrigin(entry);
+    if (normalized) origins.add(normalized);
+  }
+  return origins;
+};
+
+// CORS Configuration — scoped strictly to /api/* so public static assets (/assets/*, JS, CSS,
+// favicon, index.html) are never blocked when browsers attach Origin on crossorigin tags.
+const allowedOrigins = buildAllowedOrigins(process.env);
+const corsMiddleware = cors((req, callback) => {
+  const origin = req.headers?.origin;
+  const baseOptions = {
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
-  })
-);
+  };
+
+  // Allow requests with no Origin header (curl, mobile, server-to-server)
+  if (!origin) {
+    return callback(null, { ...baseOptions, origin: false });
+  }
+
+  const normalizedOrigin = normalizeOrigin(origin);
+  if (normalizedOrigin && allowedOrigins.has(normalizedOrigin)) {
+    // Echo the exact matched Origin (never "*") so credentialed cookies remain secure
+    return callback(null, { ...baseOptions, origin: normalizedOrigin });
+  }
+
+  const corsError = new Error(`Origin "${origin}" is not permitted by CORS policy.`);
+  corsError.statusCode = 403;
+  corsError.errorType = 'CorsError';
+  return callback(corsError);
+});
+
+app.use('/api', corsMiddleware);
 
 // Body and Cookie Parsers (image uploads use multipart/form-data via Multer)
 app.use(express.json({ limit: '2mb' }));
@@ -252,6 +303,7 @@ app.use(notFound);
 app.use(errorHandler);
 
 app.parseTrustProxy = parseTrustProxy;
+app.buildAllowedOrigins = buildAllowedOrigins;
 app.mountClientDist = mountClientDist;
 app.defaultClientDistPath = defaultClientDistPath;
 

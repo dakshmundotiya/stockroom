@@ -6,6 +6,7 @@ const express = require('express');
 // Simulate single-origin production mode BEFORE requiring app.js
 process.env.NODE_ENV = 'production';
 process.env.SERVE_CLIENT_DIST = 'true';
+process.env.CLIENT_URL = 'https://stockroom-y5y8.onrender.com/';
 process.env.JWT_SECRET = 'test_deployment_secret_key_minimum_32_characters_long';
 process.env.TRUST_PROXY = '1';
 
@@ -27,7 +28,7 @@ function assert(condition, message) {
   }
 }
 
-function makeRequest(server, { method = 'GET', path: reqPath = '/' }) {
+function makeRequest(server, { method = 'GET', path: reqPath = '/', headers = {} }) {
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
@@ -35,6 +36,7 @@ function makeRequest(server, { method = 'GET', path: reqPath = '/' }) {
         port: server.address().port,
         path: reqPath,
         method,
+        headers,
       },
       (res) => {
         let body = '';
@@ -211,6 +213,113 @@ async function runTests() {
 
     // 10. TRUST_PROXY=1 parsed accurately for Render/Railway
     assert(app.get('trust proxy') === 1, 'TRUST_PROXY=1 configures Express trust proxy to exactly 1 hop');
+
+    // 11. CORS exact-origin checks & static asset independence
+    const prodOrigin = 'https://stockroom-y5y8.onrender.com';
+    const corsAllowedRes = await makeRequest(server, {
+      path: '/api/health',
+      headers: { Origin: prodOrigin },
+    });
+    assert(
+      corsAllowedRes.statusCode === 200 &&
+        corsAllowedRes.headers['access-control-allow-origin'] === prodOrigin &&
+        corsAllowedRes.headers['access-control-allow-credentials'] === 'true',
+      'Production Render origin is allowed on /api/* with exact ACAO echo and credentials (trailing slash normalized)'
+    );
+
+    const corsPreflightRes = await makeRequest(server, {
+      method: 'OPTIONS',
+      path: '/api/auth/login',
+      headers: {
+        Origin: prodOrigin,
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'Content-Type',
+      },
+    });
+    assert(
+      corsPreflightRes.statusCode === 204 &&
+        corsPreflightRes.headers['access-control-allow-origin'] === prodOrigin &&
+        corsPreflightRes.headers['access-control-allow-credentials'] === 'true',
+      'CORS preflight OPTIONS succeeds for exact Render production origin'
+    );
+
+    const corsDeniedRes = await makeRequest(server, {
+      path: '/api/health',
+      headers: { Origin: 'https://evil.example.com' },
+    });
+    assert(
+      corsDeniedRes.statusCode === 403 &&
+        corsDeniedRes.json?.error === 'CorsError' &&
+        !corsDeniedRes.headers['access-control-allow-origin'],
+      'Unapproved external origin is rejected with HTTP 403 CorsError and no ACAO header'
+    );
+
+    const corsLookalikeRes = await makeRequest(server, {
+      path: '/api/health',
+      headers: { Origin: 'https://stockroom-y5y8.onrender.com.evil.com' },
+    });
+    assert(
+      corsLookalikeRes.statusCode === 403 &&
+        !corsLookalikeRes.headers['access-control-allow-origin'],
+      'Lookalike subdomain origin is rejected with HTTP 403'
+    );
+
+    const corsLocalInProd = await makeRequest(server, {
+      path: '/api/health',
+      headers: { Origin: 'http://localhost:5173' },
+    });
+    assert(
+      corsLocalInProd.statusCode === 403 &&
+        !corsLocalInProd.headers['access-control-allow-origin'],
+      'Localhost dev origin is NOT allowed by default in production'
+    );
+
+    // Static assets (JS & CSS) load cleanly even when browser sends Origin on crossorigin tags
+    const sampleCssAsset = assetFiles.find((f) => f.endsWith('.css'));
+    const jsWithOrigin = await makeRequest(server, {
+      path: `/assets/${sampleJsAsset}`,
+      headers: { Origin: prodOrigin },
+    });
+    const cssWithOrigin = sampleCssAsset
+      ? await makeRequest(server, {
+          path: `/assets/${sampleCssAsset}`,
+          headers: { Origin: prodOrigin },
+        })
+      : { statusCode: 200 };
+    assert(
+      jsWithOrigin.statusCode === 200 && cssWithOrigin.statusCode === 200,
+      'Static JS and CSS assets load with HTTP 200 when browser sends Origin header'
+    );
+
+    const jsWithExternalOrigin = await makeRequest(server, {
+      path: `/assets/${sampleJsAsset}`,
+      headers: { Origin: 'https://external-check.example.com' },
+    });
+    assert(
+      jsWithExternalOrigin.statusCode === 200 &&
+        !jsWithExternalOrigin.headers['access-control-allow-origin'],
+      'Static assets are not blocked by /api CORS middleware and do not reflect external origins'
+    );
+
+    // Allowlist builder unit checks for Render auto env & localhost dev origins
+    const renderAutoOrigins = app.buildAllowedOrigins({
+      NODE_ENV: 'production',
+      RENDER_EXTERNAL_URL: 'https://stockroom-y5y8.onrender.com/',
+    });
+    assert(
+      renderAutoOrigins.has(prodOrigin) &&
+        !renderAutoOrigins.has('http://localhost:5173') &&
+        !renderAutoOrigins.has('*'),
+      'buildAllowedOrigins automatically includes RENDER_EXTERNAL_URL in production without wildcards or localhost'
+    );
+
+    const devOrigins = app.buildAllowedOrigins({ NODE_ENV: 'development' });
+    assert(
+      devOrigins.has('http://localhost:5173') &&
+        devOrigins.has('http://127.0.0.1:5173') &&
+        !devOrigins.has('*'),
+      'buildAllowedOrigins preserves localhost development origins outside production'
+    );
 
     console.log(`\n=== Deployment & SPA Tests: ${pass} Passed, ${fail} Failed ===`);
     if (fail > 0) process.exit(1);
