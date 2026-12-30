@@ -1,0 +1,52 @@
+# Render Blueprint for Stockroom (single-origin Express API + React SPA)
+# Notes:
+# - Uses Free plan ($0/mo; 0.1 CPU / 512 MB RAM). Spins down after 15 minutes of inactivity;
+#   cold starts take ~30-60s and the in-process notification recovery worker pauses while asleep.
+# - Set secret environment variables (sync: false) directly in the Render Dashboard.
+# - Do NOT commit real credentials to this file.
+
+services:
+  - type: web
+    name: stockroom
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm --prefix client ci --include=dev && npm --prefix client run build && npm --prefix server ci --omit=dev
+    startCommand: node server/server.js
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_CLIENT_DIST
+        value: "true"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAME_SITE
+        value: lax
+      - key: MONGO_DB_NAME
+        value: stockroom
+      - key: MONGO_CONNECT_RETRIES
+        value: "3"
+      - key: LOGIN_RATE_LIMIT_MAX
+        value: "10"
+      - key: LOGIN_RATE_LIMIT_WINDOW_MS
+        value: "900000"
+      - key: NOTIFICATION_WORKER_ENABLED
+        value: "true"
+      - key: NOTIFICATION_WORKER_INTERVAL_MS
+        value: "60000"
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false

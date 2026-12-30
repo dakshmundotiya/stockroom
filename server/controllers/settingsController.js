@@ -360,7 +360,7 @@ const updateSettings = async (req, res, next) => {
       updated = await Settings.findOneAndUpdate(
         { singletonKey: 'default' },
         { $set: updates, $setOnInsert: { singletonKey: 'default' } },
-        { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+        { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true }
       );
     }
 

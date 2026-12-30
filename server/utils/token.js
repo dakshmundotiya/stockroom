@@ -1,6 +1,72 @@
 const jwt = require('jsonwebtoken');
 
 const COOKIE_NAME = process.env.COOKIE_NAME || 'stockroom_token';
+const MIN_JWT_SECRET_LENGTH = 32;
+const DEV_FALLBACK_SECRET = 'dev_secret_fallback_key_min_32_characters_123456';
+const PLACEHOLDER_SECRETS = new Set([
+  DEV_FALLBACK_SECRET,
+  'replace_with_a_secure_jwt_secret_at_least_32_characters_long',
+  'your_jwt_secret_here',
+  'changeme',
+]);
+
+/**
+ * Validate JWT_SECRET strength without ever exposing its value.
+ * In production, a missing, placeholder, or short (< 32 char) secret is rejected.
+ * @param {Object} env
+ * @returns {{ valid: boolean, reason: string|null, secret: string|null }}
+ */
+const validateJwtSecret = (env = process.env) => {
+  const raw = env?.JWT_SECRET;
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return {
+      valid: false,
+      reason: 'JWT_SECRET is missing or empty.',
+      secret: null,
+    };
+  }
+
+  const secret = raw.trim();
+  if (secret.length < MIN_JWT_SECRET_LENGTH) {
+    return {
+      valid: false,
+      reason: `JWT_SECRET must be at least ${MIN_JWT_SECRET_LENGTH} characters long.`,
+      secret: null,
+    };
+  }
+
+  if (env?.NODE_ENV === 'production' && PLACEHOLDER_SECRETS.has(secret)) {
+    return {
+      valid: false,
+      reason: 'JWT_SECRET must not use a development fallback or example placeholder in production.',
+      secret: null,
+    };
+  }
+
+  return { valid: true, reason: null, secret };
+};
+
+/**
+ * Resolve the signing/verification secret.
+ * Never falls back to a default secret when NODE_ENV === 'production'.
+ */
+const getJwtSecret = () => {
+  const isProduction = process.env.NODE_ENV === 'production';
+  if (isProduction) {
+    const check = validateJwtSecret(process.env);
+    if (!check.valid) {
+      const err = new Error(`JWT configuration error: ${check.reason}`);
+      err.name = 'JwtConfigError';
+      err.statusCode = 500;
+      err.errorType = 'ServerConfigurationError';
+      throw err;
+    }
+    return check.secret;
+  }
+
+  const raw = process.env.JWT_SECRET;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : DEV_FALLBACK_SECRET;
+};
 
 /**
  * Convert expiration time string (e.g. '7d', '24h', '60m', '3600s') or number to milliseconds
@@ -52,7 +118,7 @@ const getCookieOptions = () => {
  * @returns {string} Signed JWT string
  */
 const generateToken = (payload) => {
-  const secret = process.env.JWT_SECRET || 'dev_secret_fallback_key_min_32_characters_123456';
+  const secret = getJwtSecret();
   const expiresIn = process.env.JWT_EXPIRES_IN || '7d';
 
   return jwt.sign(payload, secret, { expiresIn });
@@ -90,12 +156,14 @@ const clearAuthCookie = (res) => {
  * @returns {Object} Decoded payload
  */
 const verifyToken = (token) => {
-  const secret = process.env.JWT_SECRET || 'dev_secret_fallback_key_min_32_characters_123456';
+  const secret = getJwtSecret();
   return jwt.verify(token, secret);
 };
 
 module.exports = {
   COOKIE_NAME,
+  MIN_JWT_SECRET_LENGTH,
+  validateJwtSecret,
   parseExpiresInToMs,
   generateToken,
   setAuthCookie,

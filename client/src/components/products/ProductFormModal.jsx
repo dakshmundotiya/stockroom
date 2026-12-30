@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Package,
   AlertCircle,
+  AlertTriangle,
   ImageOff,
   Trash2,
   Upload,
@@ -864,15 +865,40 @@ export const ProductFormModal = ({
           </div>
 
           {unitMargin !== null && (
-            <div className="px-3 py-2 rounded bg-surface-canvas border border-border-default flex items-center justify-between text-body-sm">
-              <span className="text-on-surface-variant">Estimated margin per unit</span>
-              <span
-                className={`font-semibold tabular-nums ${
-                  unitMargin < 0 ? 'text-error' : 'text-primary-container'
+            <div className="space-y-2">
+              <div
+                className={`px-3 py-2 rounded border flex items-center justify-between text-body-sm ${
+                  unitMargin < 0
+                    ? 'bg-warning-container/40 border-warning/30'
+                    : 'bg-surface-canvas border-border-default'
                 }`}
               >
-                {formatCurrency(unitMargin)}
-              </span>
+                <span className="text-on-surface-variant">Estimated margin per unit</span>
+                <span
+                  className={`font-semibold tabular-nums ${
+                    unitMargin < 0 ? 'text-error' : 'text-primary-container'
+                  }`}
+                >
+                  {formatCurrency(unitMargin)}
+                </span>
+              </div>
+
+              {unitMargin < 0 && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="px-3 py-2 rounded bg-warning-container border border-status-low-stock-border flex items-start gap-2 text-warning text-label-sm leading-snug"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    Selling price is below cost price (loss of{' '}
+                    <strong className="font-semibold tabular-nums">
+                      {formatCurrency(Math.abs(unitMargin))}
+                    </strong>{' '}
+                    per unit). Saving is allowed if this pricing is intentional.
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>

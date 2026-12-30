@@ -1,9 +1,10 @@
-import React, { useEffect } from 'react';
+import React, { useId } from 'react';
 import { X } from 'lucide-react';
+import useDialogA11y from '../../hooks/useDialogA11y';
 
 /**
  * Stitch-inspired Slide-over Drawer Component
- * Level 3 Elevation, right screen edge, 440px / 560px width
+ * Level 3 Elevation, right screen edge, 440px / 560px width with focus trap, Escape handling, and focus restoration
  */
 export const Drawer = ({
   isOpen,
@@ -14,27 +15,12 @@ export const Drawer = ({
   children,
   footer,
   width = 'md', // sm: 380px, md: 440px, lg: 560px, xl: 680px
+  closeOnEscape = true,
   className = '',
 }) => {
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-    };
-
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-      window.addEventListener('keydown', handleKeyDown);
-    } else {
-      document.body.style.overflow = '';
-    }
-
-    return () => {
-      document.body.style.overflow = '';
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
+  const titleId = useId();
+  const subtitleId = useId();
+  const dialogRef = useDialogA11y({ isOpen, onClose, closeOnEscape });
 
   if (!isOpen) return null;
 
@@ -57,12 +43,17 @@ export const Drawer = ({
       <div className="fixed inset-y-0 right-0 flex max-w-full pl-10">
         {/* Drawer Panel */}
         <div
+          ref={dialogRef}
           role="dialog"
           aria-modal="true"
+          tabIndex={-1}
+          aria-labelledby={title ? titleId : undefined}
+          aria-describedby={subtitle ? subtitleId : undefined}
+          aria-label={!title ? 'Side drawer' : undefined}
           className={`
             w-screen ${widthStyles[width] || widthStyles.md}
             bg-surface-container-lowest border-l border-border-default shadow-drawer
-            flex flex-col animate-in slide-in-from-right duration-200
+            flex flex-col animate-in slide-in-from-right duration-200 focus:outline-none
             ${className}
           `}
         >
@@ -71,14 +62,14 @@ export const Drawer = ({
             <div className="flex flex-col gap-1 min-w-0 pr-2">
               <div className="flex items-center gap-2">
                 {title && (
-                  <h3 className="font-headline-sm text-headline-sm text-on-surface font-semibold truncate">
+                  <h3 id={titleId} className="font-headline-sm text-headline-sm text-on-surface font-semibold truncate">
                     {title}
                   </h3>
                 )}
                 {badge}
               </div>
               {subtitle && (
-                <p className="font-body-sm text-body-sm text-on-surface-variant">
+                <p id={subtitleId} className="font-body-sm text-body-sm text-on-surface-variant">
                   {subtitle}
                 </p>
               )}

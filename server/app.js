@@ -1,3 +1,5 @@
+const path = require('path');
+const fs = require('fs');
 const express = require('express');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
@@ -18,6 +20,46 @@ const expenseRoutes = require('./routes/expenseRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 
 const app = express();
+
+/**
+ * Parse explicit TRUST_PROXY environment configuration into a safe Express value.
+ * Defaults to false so spoofed X-Forwarded-For headers are ignored when not behind a proxy.
+ */
+const parseTrustProxy = (raw) => {
+  if (raw === undefined || raw === null) return false;
+  const trimmed = String(raw).trim();
+  if (!trimmed || trimmed.toLowerCase() === 'false' || trimmed === '0') return false;
+  if (trimmed.toLowerCase() === 'true') return true;
+  if (/^\d+$/.test(trimmed)) return Number.parseInt(trimmed, 10);
+  if (trimmed.includes(',')) {
+    return trimmed
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+  }
+  return trimmed;
+};
+
+app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
+app.disable('x-powered-by');
+
+/**
+ * Safe HTTP security headers (zero dependencies).
+ * Note: A strict inline-script/style Content-Security-Policy is intentionally omitted so
+ * Vite bundles, Google Fonts, Recharts inline SVGs/styles, and Cloudinary
+ * (https://res.cloudinary.com) product images continue working without regressions.
+ */
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
 
 // CORS Configuration
 const allowedOrigins = [
@@ -40,9 +82,9 @@ app.use(
   })
 );
 
-// Body and Cookie Parsers
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+// Body and Cookie Parsers (image uploads use multipart/form-data via Multer)
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(cookieParser());
 
 // Request Logger (Development)
@@ -67,6 +109,7 @@ app.get('/api/health', (req, res) => {
   };
 
   const dbState = mongoose.connection.readyState;
+  const isProduction = process.env.NODE_ENV === 'production';
 
   res.status(200).json({
     success: true,
@@ -75,24 +118,89 @@ app.get('/api/health', (req, res) => {
     timestamp: new Date().toISOString(),
     uptime: Math.floor(process.uptime()),
     environment: process.env.NODE_ENV || 'development',
-    database: {
-      status: dbStates[dbState] || 'unknown',
-      readyState: dbState,
-      host: mongoose.connection.host || null,
-      name: mongoose.connection.name || null,
-    },
+    database: isProduction
+      ? {
+          status: dbStates[dbState] || 'unknown',
+          readyState: dbState,
+        }
+      : {
+          status: dbStates[dbState] || 'unknown',
+          readyState: dbState,
+          host: mongoose.connection.host || null,
+          name: mongoose.connection.name || null,
+        },
   });
 });
 
-// Root API Probe
-app.get('/', (req, res) => {
-  res.json({
-    service: 'Stockroom API Service',
-    version: '1.0.0',
-    documentation: '/dev/prd.md',
-    healthCheck: '/api/health',
+// Root API Probe (registered only when Express is not serving the React production build)
+const defaultClientDistPath = path.resolve(__dirname, '../client/dist');
+const shouldServeClientDist =
+  String(process.env.SERVE_CLIENT_DIST || '').toLowerCase() === 'true' ||
+  (process.env.NODE_ENV === 'production' &&
+    String(process.env.SERVE_CLIENT_DIST || '').toLowerCase() !== 'false');
+
+/**
+ * Mount static asset serving and SPA history fallback for single-origin deployment.
+ * Strictly preserves /api/* isolation so unknown API endpoints always return JSON 404.
+ */
+const mountClientDist = (targetApp, { clientDistPath = defaultClientDistPath } = {}) => {
+  const indexHtmlPath = path.join(clientDistPath, 'index.html');
+  if (!fs.existsSync(indexHtmlPath)) {
+    console.warn(
+      `⚠️  [Static Serving] client/dist/index.html not found at "${clientDistPath}". API routes remain active.`
+    );
+    return false;
+  }
+
+  // Ensure unmatched /api/* routes always return JSON 404 before static/SPA handlers run
+  targetApp.use('/api', notFound);
+
+  // Serve built static assets with appropriate cache headers and dotfile protection
+  targetApp.use(
+    express.static(clientDistPath, {
+      index: false,
+      dotfiles: 'ignore',
+      setHeaders: (res, filePath) => {
+        const normalized = filePath.replace(/\\/g, '/');
+        if (normalized.includes('/assets/')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (normalized.endsWith('/index.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+        }
+      },
+    })
+  );
+
+  // Express 5-safe SPA fallback for GET/HEAD page navigations (excludes /api/* and missing files with extensions)
+  targetApp.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    if (req.path === '/api' || req.path.startsWith('/api/')) return next();
+
+    // Never serve index.html for dotfiles or missing asset files like /assets/missing.js
+    const baseName = path.basename(req.path);
+    if (baseName.startsWith('.') || path.extname(req.path)) return next();
+
+    res.setHeader('Cache-Control', 'no-cache');
+    return res.sendFile(indexHtmlPath, (err) => {
+      if (err) next(err);
+    });
   });
-});
+
+  return true;
+};
+
+if (!shouldServeClientDist) {
+  app.get('/', (req, res) => {
+    res.json({
+      service: 'Stockroom API Service',
+      version: '1.0.0',
+      documentation: '/dev/prd.md',
+      healthCheck: '/api/health',
+    });
+  });
+}
 
 // Authentication Routes
 app.use('/api/auth', authRoutes);
@@ -131,8 +239,20 @@ app.use('/api/expenses', expenseRoutes);
 // Notification & Low-Stock Alert Routes
 app.use('/api/notifications', notificationRoutes);
 
+// Ensure unknown /api/* routes always return JSON 404 (never fall through to SPA index.html)
+app.use('/api', notFound);
+
+// Single-origin React SPA serving when enabled in production
+if (shouldServeClientDist) {
+  mountClientDist(app);
+}
+
 // Centralized 404 & Error Handling
 app.use(notFound);
 app.use(errorHandler);
+
+app.parseTrustProxy = parseTrustProxy;
+app.mountClientDist = mountClientDist;
+app.defaultClientDistPath = defaultClientDistPath;
 
 module.exports = app;

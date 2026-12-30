@@ -9,7 +9,10 @@
     "seed:admin": "node scripts/seedAdmin.js",
     "seed:categories": "node scripts/seedCategories.js",
     "migrate:notifications": "node scripts/migrateNotifications.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node scripts/runTests.js",
+    "test:list": "node scripts/runTests.js --list",
+    "test:suite": "node scripts/runTests.js --suite",
+    "test:live": "node scripts/runTests.js --live"
   },
   "keywords": [],
   "author": "",

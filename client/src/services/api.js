@@ -7,6 +7,7 @@ import axios from 'axios';
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '/api',
   withCredentials: true,
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -20,7 +21,11 @@ api.interceptors.response.use(
       const url = error.config?.url || '';
       const isAuthEndpoint = url.includes('/auth/login') || url.includes('/auth/me');
       if (!isAuthEndpoint && typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('stockroom:session-expired'));
+        window.dispatchEvent(
+          new CustomEvent('stockroom:session-expired', {
+            detail: { message: 'Your session has expired. Please sign in again.' },
+          })
+        );
       }
     }
     return Promise.reject(error);

@@ -54,8 +54,15 @@ const requireAuth = async (req, res, next) => {
         });
       }
       req.user = user;
+    } else if (process.env.NODE_ENV === 'production') {
+      // Never bypass user verification during a database outage in production
+      return res.status(503).json({
+        success: false,
+        error: 'DatabaseUnavailable',
+        message: 'Database is currently unavailable. Please try again shortly.',
+      });
     } else {
-      // Offline fallback: Use verified payload directly
+      // Non-production offline fallback (preserves offline unit tests such as testAuth.js)
       req.user = {
         _id: decoded.userId,
         id: decoded.userId,
@@ -66,6 +73,11 @@ const requireAuth = async (req, res, next) => {
 
     next();
   } catch (error) {
+    // Do not misclassify a server-side JWT secret configuration error as a bad user token
+    if (error.name === 'JwtConfigError') {
+      return next(error);
+    }
+
     // Clear invalid or expired session cookie to keep client state clean
     if (hasCookie) {
       clearAuthCookie(res);

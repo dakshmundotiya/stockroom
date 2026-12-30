@@ -7,16 +7,36 @@ dotenv.config({ path: path.resolve(__dirname, '.env') });
 
 const app = require('./app');
 const connectDB = require('./config/db');
+const { validateJwtSecret } = require('./utils/token');
 const {
   startNotificationWorker,
   stopNotificationWorker,
+  getNotificationWorkerStatus,
 } = require('./utils/notificationWorker');
+
+// Fail fast in production if JWT_SECRET is missing, short, or a placeholder/fallback
+if (process.env.NODE_ENV === 'production') {
+  const jwtCheck = validateJwtSecret(process.env);
+  if (!jwtCheck.valid) {
+    console.error(`❌ [Startup Configuration Error] ${jwtCheck.reason}`);
+    process.exit(1);
+  }
+}
 
 const PORT = process.env.PORT || 5000;
 
 // Start recovery worker once MongoDB connection opens (idempotent across reconnects)
 mongoose.connection.once('open', () => {
-  startNotificationWorker();
+  const started = startNotificationWorker();
+  const status = getNotificationWorkerStatus();
+  if (started) {
+    console.log(
+      `🔔 [Notification Worker] Started (interval=${status.pollIntervalMs}ms, batchSize=${status.batchSize}).`
+    );
+  } else {
+    const reason = status.disabledReason || 'already_running';
+    console.log(`🔕 [Notification Worker] Not started (${reason}).`);
+  }
 });
 
 // Initialize Database Connection
@@ -29,12 +49,15 @@ const server = app.listen(PORT, () => {
   console.log(`🌐 [Environment] Mode: ${process.env.NODE_ENV || 'development'}`);
 });
 
-// Graceful shutdown for notification recovery worker and HTTP listener
+// Graceful shutdown for connection retries, notification recovery worker, and HTTP listener
 let shuttingDown = false;
 const gracefulShutdown = async (signal) => {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`[Shutdown] Received ${signal}. Stopping notification worker...`);
+  console.log(`[Shutdown] Received ${signal}. Stopping pending retries and notification worker...`);
+  if (typeof connectDB.cancelPendingConnectRetries === 'function') {
+    connectDB.cancelPendingConnectRetries();
+  }
   try {
     await stopNotificationWorker({ timeoutMs: 5000 });
   } catch (err) {

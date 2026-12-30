@@ -20,6 +20,23 @@ const STATUS_LABELS = {
   'out-of-stock': 'Out',
 };
 
+const SearchThumb = ({ src, alt }) => {
+  const [failed, setFailed] = useState(false);
+
+  if (!src || failed) {
+    return <Package className="w-4 h-4" aria-hidden="true" />;
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      onError={() => setFailed(true)}
+      className="w-full h-full object-cover"
+    />
+  );
+};
+
 /**
  * Stitch-inspired Fixed Topbar with live global search, alert bell, and Quick Add button.
  */
@@ -35,6 +52,7 @@ export const Topbar = ({ onToggleSidebar, onQuickAdd }) => {
   const searchRef = useRef(null);
   const inputRef = useRef(null);
   const debounceRef = useRef(null);
+  const requestSeqRef = useRef(0);
 
   const getPageTitle = (pathname) => {
     switch (pathname) {
@@ -108,6 +126,7 @@ export const Topbar = ({ onToggleSidebar, onQuickAdd }) => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
 
     if (!val.trim()) {
+      requestSeqRef.current += 1;
       setResults([]);
       setIsOpen(false);
       setIsSearching(false);
@@ -116,14 +135,19 @@ export const Topbar = ({ onToggleSidebar, onQuickAdd }) => {
 
     setIsOpen(true);
     setIsSearching(true);
+    const seq = ++requestSeqRef.current;
     debounceRef.current = setTimeout(async () => {
       try {
         const res = await productService.getProducts({ search: val.trim(), limit: 6 });
+        if (seq !== requestSeqRef.current) return;
         setResults(Array.isArray(res?.data) ? res.data : []);
       } catch {
+        if (seq !== requestSeqRef.current) return;
         setResults([]);
       } finally {
-        setIsSearching(false);
+        if (seq === requestSeqRef.current) {
+          setIsSearching(false);
+        }
       }
     }, 250);
   };
@@ -221,11 +245,7 @@ export const Topbar = ({ onToggleSidebar, onQuickAdd }) => {
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-8 h-8 rounded bg-surface-container-high border border-border-default flex items-center justify-center overflow-hidden shrink-0 text-muted">
-                          {p.imageUrl ? (
-                            <img src={p.imageUrl} alt={p.name} className="w-full h-full object-cover" />
-                          ) : (
-                            <Package className="w-4 h-4" />
-                          )}
+                          <SearchThumb key={p.imageUrl || p.id} src={p.imageUrl} alt={p.name} />
                         </div>
                         <div className="min-w-0">
                           <p className="text-label-md font-semibold text-on-surface truncate">

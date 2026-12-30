@@ -1,10 +1,11 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 import Toast from '../components/common/Toast';
 
 const ToastContext = createContext(null);
 
 export const ToastProvider = ({ children }) => {
   const [toasts, setToasts] = useState([]);
+  const lastSessionToastRef = useRef(0);
 
   const removeToast = useCallback((id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -24,6 +25,24 @@ export const ToastProvider = ({ children }) => {
 
     return id;
   }, [removeToast]);
+
+  // Surface one clear warning toast when an active session expires mid-session
+  useEffect(() => {
+    const handleSessionExpired = (event) => {
+      const now = Date.now();
+      if (now - lastSessionToastRef.current < 5000) return;
+      lastSessionToastRef.current = now;
+      addToast({
+        type: 'warning',
+        title: 'Session Expired',
+        message: event?.detail?.message || 'Your session has expired. Please sign in again.',
+        duration: 5000,
+      });
+    };
+
+    window.addEventListener('stockroom:session-expired', handleSessionExpired);
+    return () => window.removeEventListener('stockroom:session-expired', handleSessionExpired);
+  }, [addToast]);
 
   return (
     <ToastContext.Provider value={{ addToast, removeToast }}>

@@ -30,6 +30,7 @@ export const LoginPage = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isLoading) return;
     setErrorMessage('');
 
     if (!email || !password) {
@@ -47,7 +48,13 @@ export const LoginPage = () => {
       });
       navigate(from, { replace: true });
     } catch (err) {
-      const serverMessage = err.response?.data?.message || 'Invalid email or password.';
+      const serverMessage =
+        err.response?.data?.message ||
+        (err.code === 'ECONNABORTED'
+          ? 'The request timed out. Please check your connection and try again.'
+          : !err.response
+            ? 'Unable to reach the server. Please check your connection and try again.'
+            : 'Invalid email or password.');
       setErrorMessage(serverMessage);
       addToast({
         type: 'error',

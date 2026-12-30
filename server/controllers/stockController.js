@@ -348,7 +348,7 @@ const adjustStock = async (req, res, next) => {
               $inc: { quantity: changeAmount, alertRevision: 1 },
               $set: { notificationReconciliationPending: true },
             },
-        { new: true, runValidators: true, session }
+        { returnDocument: 'after', runValidators: true, session }
       );
 
       if (!updatedProduct) {

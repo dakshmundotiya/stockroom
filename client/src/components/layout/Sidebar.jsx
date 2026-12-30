@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { 
   LayoutDashboard, 
@@ -31,6 +31,7 @@ export const Sidebar = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const { summary, settings } = useInventory();
+  const closeButtonRef = useRef(null);
   const shopName = settings?.shopName || 'Stockroom Boutique';
   const shopTooltip = settings?.storeAddress ? `${shopName} — ${settings.storeAddress}` : shopName;
 
@@ -100,6 +101,16 @@ export const Sidebar = ({ isOpen, onClose }) => {
   useEffect(() => {
     if (!isOpen) return undefined;
 
+    const previousFocused =
+      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const focusTimer = window.requestAnimationFrame(() => {
+      if (window.innerWidth < 768) {
+        closeButtonRef.current?.focus();
+      }
+    });
+
     const onKeyDown = (e) => {
       if (e.key === 'Escape' && onClose) {
         onClose();
@@ -114,8 +125,14 @@ export const Sidebar = ({ isOpen, onClose }) => {
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', onResize);
     return () => {
+      window.cancelAnimationFrame(focusTimer);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);
+      if (previousFocused && previousFocused.isConnected) {
+        window.requestAnimationFrame(() => {
+          if (previousFocused.isConnected) previousFocused.focus();
+        });
+      }
     };
   }, [isOpen, onClose]);
 
@@ -131,7 +148,8 @@ export const Sidebar = ({ isOpen, onClose }) => {
       )}
 
       {/* Sidebar container */}
-      <aside 
+      <aside
+        aria-label="Sidebar navigation"
         className={`
           fixed top-0 bottom-0 left-0 w-60 bg-surface-container-lowest border-r border-border-default z-50
           flex flex-col justify-between shadow-[0_1px_8px_rgba(0,0,0,0.02)] transition-transform duration-200 ease-in-out
@@ -159,9 +177,10 @@ export const Sidebar = ({ isOpen, onClose }) => {
             <div className="flex items-center gap-1.5 shrink-0">
               {/* Close button for mobile */}
               <button
+                ref={closeButtonRef}
                 type="button"
                 onClick={onClose}
-                className="p-1 rounded text-muted hover:text-on-surface md:hidden"
+                className="p-1 rounded text-muted hover:text-on-surface md:hidden focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-container"
                 aria-label="Close menu"
               >
                 <X className="w-5 h-5" />

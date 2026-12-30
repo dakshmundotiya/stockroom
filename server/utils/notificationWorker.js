@@ -227,10 +227,21 @@ function createNotificationWorker({
     }
   }
 
+  const getDisabledReason = () => {
+    if (process.env.NODE_ENV === 'test') return 'disabled in test environment (NODE_ENV=test)';
+    if (String(process.env.NOTIFICATION_WORKER_ENABLED || '').toLowerCase() === 'false') {
+      return 'disabled via NOTIFICATION_WORKER_ENABLED=false';
+    }
+    return null;
+  };
+
   function getStatus() {
     return {
       running,
       tickInProgress: isTickRunning,
+      pollIntervalMs,
+      batchSize,
+      disabledReason: getDisabledReason(),
       lastTickAt,
       lastProcessedCount,
       lastError: lastTickError,

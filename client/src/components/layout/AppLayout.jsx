@@ -1,9 +1,10 @@
 import React, { useState, useCallback, Suspense } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
 import ProductFormModal from '../products/ProductFormModal';
+import ErrorBoundary from '../common/ErrorBoundary';
 import { useToast } from '../../context/ToastContext';
 import { useInventory } from '../../context/InventoryContext';
 import categoryService from '../../services/categoryService';
@@ -14,6 +15,7 @@ import productService from '../../services/productService';
  * Houses fixed sidebar, sticky topbar, live Quick Add drawer, and reactive outlet container.
  */
 export const AppLayout = () => {
+  const location = useLocation();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
   const [categories, setCategories] = useState([]);
@@ -109,16 +111,22 @@ export const AppLayout = () => {
       {/* Main Routed Content Area */}
       <main className="md:pl-60 pt-16 flex-1 flex flex-col w-full min-h-screen">
         <div className="flex-1 w-full p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
-          <Suspense
-            fallback={
-              <div className="py-20 flex flex-col items-center justify-center gap-3 text-on-surface-variant">
-                <Loader2 className="w-6 h-6 animate-spin text-primary-container" />
-                <span className="font-body-sm text-body-sm">Loading page…</span>
-              </div>
-            }
+          <ErrorBoundary
+            resetKeys={[location.pathname]}
+            title="Unable to render this page"
+            description="An unexpected error occurred on this page. Click Try Again to reload it, or use the sidebar to switch pages."
           >
-            <Outlet />
-          </Suspense>
+            <Suspense
+              fallback={
+                <div className="py-20 flex flex-col items-center justify-center gap-3 text-on-surface-variant">
+                  <Loader2 className="w-6 h-6 animate-spin text-primary-container" />
+                  <span className="font-body-sm text-body-sm">Loading page…</span>
+                </div>
+              }
+            >
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </div>
       </main>
 

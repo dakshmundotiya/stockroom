@@ -1,7 +1,65 @@
 const mongoose = require('mongoose');
 
 const DEFAULT_DB_NAME = 'stockroom';
+const DEFAULT_MAX_RETRIES = 3;
+const MAX_ALLOWED_RETRIES = 10;
+const DEFAULT_BASE_RETRY_DELAY_MS = 1000;
+const DEFAULT_MAX_RETRY_DELAY_MS = 10000;
+
 let listenersRegistered = false;
+let retryGeneration = 0;
+let activeSleepCancel = null;
+
+/**
+ * Parse bounded non-negative retry count from env.
+ */
+const parseRetryCount = (raw, fallback = DEFAULT_MAX_RETRIES) => {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const num = Number.parseInt(raw, 10);
+  if (!Number.isInteger(num) || num < 0) return fallback;
+  return Math.min(num, MAX_ALLOWED_RETRIES);
+};
+
+/**
+ * Compute capped exponential backoff delay in milliseconds for a 1-indexed retry attempt.
+ */
+const computeConnectBackoffMs = (
+  attempt,
+  baseDelayMs = DEFAULT_BASE_RETRY_DELAY_MS,
+  maxDelayMs = DEFAULT_MAX_RETRY_DELAY_MS
+) => {
+  const safeBase = Math.max(0, Number(baseDelayMs) || 0);
+  const safeMax = Math.max(safeBase, Number(maxDelayMs) || safeBase);
+  const exp = Math.max(0, (Number(attempt) || 1) - 1);
+  return Math.min(safeMax, safeBase * (2 ** exp));
+};
+
+/**
+ * Cancel any in-flight MongoDB initial connection retry loop during graceful shutdown.
+ */
+const cancelPendingConnectRetries = () => {
+  retryGeneration += 1;
+  if (typeof activeSleepCancel === 'function') {
+    const cancel = activeSleepCancel;
+    activeSleepCancel = null;
+    cancel();
+  }
+};
+
+const defaultSleep = (ms) =>
+  new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      activeSleepCancel = null;
+      resolve(false);
+    }, ms);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
+    activeSleepCancel = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+  });
 
 /**
  * Redact any credentials or full MongoDB URIs from error messages before logging.
@@ -149,7 +207,8 @@ const classifyConnectionError = (error, uriInfo) => {
 };
 
 /**
- * Register Mongoose lifecycle and shutdown listeners once.
+ * Register Mongoose lifecycle listeners once.
+ * Shutdown signals (SIGINT/SIGTERM) are handled centrally in server.js to avoid duplicate exits.
  */
 const registerListeners = () => {
   if (listenersRegistered) return;
@@ -166,68 +225,119 @@ const registerListeners = () => {
   mongoose.connection.on('disconnected', () => {
     console.warn('⚠️  [MongoDB Disconnected] Connection closed.');
   });
-
-  process.on('SIGINT', async () => {
-    await mongoose.connection.close();
-    console.log('MongoDB connection closed due to application termination (SIGINT).');
-    process.exit(0);
-  });
 };
 
 /**
  * MongoDB Atlas Connection Configuration
- * Handles persistent connection, pooling, safe diagnostics, and lifecycle events.
+ * Handles persistent connection, pooling, bounded startup retries with exponential backoff,
+ * safe credential-redacted diagnostics, and lifecycle events.
  */
-const connectDB = async () => {
-  const rawUri = process.env.MONGO_URI;
+const connectDB = async (options = {}) => {
+  const {
+    uri: overrideUri,
+    connectFn = (targetUri, opts) => mongoose.connect(targetUri, opts),
+    sleepFn = defaultSleep,
+    maxRetries = parseRetryCount(process.env.MONGO_CONNECT_RETRIES, DEFAULT_MAX_RETRIES),
+    baseDelayMs = DEFAULT_BASE_RETRY_DELAY_MS,
+    maxDelayMs = DEFAULT_MAX_RETRY_DELAY_MS,
+    exitOnFailure = process.env.NODE_ENV === 'production',
+    registerMongooseListeners = true,
+    logger = console,
+  } = options;
 
-  if (!rawUri || !rawUri.trim()) {
-    console.warn('⚠️  [Database Warning] MONGO_URI is not defined in environment variables. Running in detached database mode.');
+  const rawUri = overrideUri !== undefined ? overrideUri : process.env.MONGO_URI;
+  const myGeneration = retryGeneration;
+
+  if (!rawUri || !String(rawUri).trim()) {
+    if (exitOnFailure) {
+      logger.error('❌ [MongoDB Configuration Error]: MONGO_URI is not defined in production.');
+      process.exit(1);
+    }
+    logger.warn('⚠️  [Database Warning] MONGO_URI is not defined in environment variables. Running in detached database mode.');
     return null;
   }
 
-  const uri = rawUri.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+  const uri = String(rawUri).trim().replace(/^(['"])(.*)\1$/, '$2').trim();
   const uriInfo = inspectMongoUri(uri);
 
   if (!uriInfo.valid) {
-    console.error('❌ [MongoDB Configuration Error] [URI FORMAT ERROR]: MONGO_URI format is invalid (expected mongodb+srv:// or mongodb://).');
-    if (process.env.NODE_ENV === 'production') {
+    logger.error('❌ [MongoDB Configuration Error] [URI FORMAT ERROR]: MONGO_URI format is invalid (expected mongodb+srv:// or mongodb://).');
+    if (exitOnFailure) {
       process.exit(1);
     }
     return null;
   }
 
   if (uriInfo.hasPlaceholderBrackets) {
-    console.warn('⚠️  [MongoDB Config Warning] Detected literal "<" or ">" characters inside MONGO_URI credentials. Remove template angle brackets from server/.env.');
+    logger.warn('⚠️  [MongoDB Config Warning] Detected literal "<" or ">" characters inside MONGO_URI credentials. Remove template angle brackets from server/.env.');
   }
 
-  registerListeners();
+  if (registerMongooseListeners) {
+    registerListeners();
+  }
 
   const connectOptions = {
     maxPoolSize: 10,
     serverSelectionTimeoutMS: 10000,
   };
 
-  // Preserve the stockroom database when the URI omits a database path
+  // Preserve explicit MONGO_DB_NAME or stockroom default when the URI omits a database path
   if (!uriInfo.dbName) {
-    connectOptions.dbName = DEFAULT_DB_NAME;
+    connectOptions.dbName = process.env.MONGO_DB_NAME?.trim() || DEFAULT_DB_NAME;
   }
 
-  try {
-    const conn = await mongoose.connect(uri, connectOptions);
-    return conn;
-  } catch (error) {
-    const diagnosis = classifyConnectionError(error, uriInfo);
-    console.error(`❌ [MongoDB Initial Connection Failed] [${diagnosis.category}] ${diagnosis.details}`);
-    diagnosis.hints.forEach((hint) => {
-      console.error(`   → ${hint}`);
-    });
+  const totalAttempts = Math.max(1, maxRetries + 1);
+  let lastError = null;
 
-    if (process.env.NODE_ENV === 'production') {
-      process.exit(1);
+  for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
+    if (myGeneration !== retryGeneration) {
+      logger.warn('⚠️  [MongoDB Retry Cancelled] Aborting remaining startup connection attempts due to shutdown.');
+      return null;
     }
-    return null;
+
+    try {
+      const conn = await connectFn(uri, connectOptions);
+      return conn;
+    } catch (error) {
+      lastError = error;
+      const diagnosis = classifyConnectionError(error, uriInfo);
+      logger.error(
+        `❌ [MongoDB Connection Attempt ${attempt}/${totalAttempts} Failed] [${diagnosis.category}] ${diagnosis.details}`
+      );
+
+      const isFinalAttempt = attempt >= totalAttempts;
+      if (isFinalAttempt) {
+        diagnosis.hints.forEach((hint) => {
+          logger.error(`   → ${hint}`);
+        });
+        break;
+      }
+
+      if (myGeneration !== retryGeneration) {
+        logger.warn('⚠️  [MongoDB Retry Cancelled] Aborting remaining startup connection attempts due to shutdown.');
+        return null;
+      }
+
+      const delayMs = computeConnectBackoffMs(attempt, baseDelayMs, maxDelayMs);
+      logger.warn(`⏳ [MongoDB Retry] Retrying connection in ${delayMs}ms (attempt ${attempt + 1}/${totalAttempts})...`);
+      const cancelled = await sleepFn(delayMs);
+      if (cancelled || myGeneration !== retryGeneration) {
+        logger.warn('⚠️  [MongoDB Retry Cancelled] Aborting remaining startup connection attempts due to shutdown.');
+        return null;
+      }
+    }
   }
+
+  if (lastError && exitOnFailure) {
+    process.exit(1);
+  }
+  return null;
 };
+
+connectDB.DEFAULT_MAX_RETRIES = DEFAULT_MAX_RETRIES;
+connectDB.computeConnectBackoffMs = computeConnectBackoffMs;
+connectDB.cancelPendingConnectRetries = cancelPendingConnectRetries;
+connectDB.sanitizeErrorMessage = sanitizeErrorMessage;
+connectDB.inspectMongoUri = inspectMongoUri;
 
 module.exports = connectDB;

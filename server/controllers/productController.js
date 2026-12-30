@@ -785,18 +785,6 @@ const updateProduct = async (req, res, next) => {
         });
       }
       normalizedSkuValue = skuResult;
-
-    // Validate optional barcode (kept strictly separate from SKU)
-    const barcodeResult = detectAndValidateBarcode(barcode, barcodeFormat);
-    if (barcodeResult.error) {
-      return res.status(400).json({
-        success: false,
-        error: 'InvalidBarcode',
-        message: barcodeResult.error,
-      });
-    }
-    normalizedBarcodeValue = barcodeResult.value;
-    const normalizedBarcodeFormat = barcodeResult.format;
       if (normalizedSkuValue === undefined) {
         // Explicit $unset keeps sparse unique index clean when optional SKU is cleared
         unsetUpdates.sku = 1;
@@ -1061,7 +1049,7 @@ const updateProduct = async (req, res, next) => {
     const updatedProduct = await Product.findOneAndUpdate(
       queryFilter,
       updateDoc,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!updatedProduct) {
@@ -1143,7 +1131,7 @@ const deleteProduct = async (req, res, next) => {
         },
         $inc: { alertRevision: 1 },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!archivedProduct) {
@@ -1278,7 +1266,7 @@ const uploadProductImage = async (req, res, next) => {
             imagePublicId: newlyUploaded.publicId,
           },
         },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       );
     } catch (dbError) {
       // Best-effort rollback: delete the newly uploaded Cloudinary asset, keep old image intact
@@ -1385,7 +1373,7 @@ const deleteProductImage = async (req, res, next) => {
     const updatedProduct = await Product.findByIdAndUpdate(
       id,
       { $set: { imageUrl: null, imagePublicId: null } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!updatedProduct) {
@@ -1435,6 +1423,9 @@ const deleteProductImage = async (req, res, next) => {
  * Never alters historical StockTransaction records.
  */
 const restoreProduct = async (req, res, next) => {
+  let existingSkuValue;
+  let existingBarcodeValue;
+
   try {
     const { id } = req.params;
 
@@ -1456,6 +1447,9 @@ const restoreProduct = async (req, res, next) => {
         message: `Product with ID "${id}" was not found.`,
       });
     }
+
+    existingSkuValue = existingProduct.sku;
+    existingBarcodeValue = existingProduct.barcode;
 
     if (!existingProduct.isArchived) {
       return res.status(409).json({
@@ -1517,7 +1511,7 @@ const restoreProduct = async (req, res, next) => {
         },
         $inc: { alertRevision: 1 },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!restoredProduct) {
@@ -1545,7 +1539,7 @@ const restoreProduct = async (req, res, next) => {
       data: serializeProduct(restoredProduct),
     });
   } catch (error) {
-    if (handleDuplicateSkuError(error, res)) return;
+    if (handleDuplicateSkuError(error, res, existingSkuValue, existingBarcodeValue)) return;
     next(error);
   }
 };

@@ -1,9 +1,10 @@
-import React, { useEffect } from 'react';
+import React, { useId } from 'react';
 import { X } from 'lucide-react';
+import useDialogA11y from '../../hooks/useDialogA11y';
 
 /**
  * Stitch-inspired Modal Dialog Component
- * Level 4 Elevation, 12px rounded, backdrop scrim with escape key listener
+ * Level 4 Elevation, 12px rounded, backdrop scrim with focus trap, Escape handling, and focus restoration
  */
 export const Modal = ({
   isOpen,
@@ -14,27 +15,12 @@ export const Modal = ({
   footer,
   size = 'md',
   closeOnBackdrop = true,
+  closeOnEscape = true,
   className = '',
 }) => {
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-    };
-
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-      window.addEventListener('keydown', handleKeyDown);
-    } else {
-      document.body.style.overflow = '';
-    }
-
-    return () => {
-      document.body.style.overflow = '';
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
+  const titleId = useId();
+  const descriptionId = useId();
+  const dialogRef = useDialogA11y({ isOpen, onClose, closeOnEscape });
 
   if (!isOpen) return null;
 
@@ -57,13 +43,17 @@ export const Modal = ({
 
       {/* Modal Dialog Window */}
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={title ? 'modal-title' : undefined}
+        tabIndex={-1}
+        aria-labelledby={title ? titleId : undefined}
+        aria-describedby={description ? descriptionId : undefined}
+        aria-label={!title ? 'Dialog' : undefined}
         className={`
           relative w-full ${sizeStyles[size] || sizeStyles.md}
           bg-surface-container-lowest border border-border-default rounded-xl shadow-modal
-          overflow-hidden z-10 transition-all animate-in zoom-in-95 duration-200
+          overflow-hidden z-10 transition-all animate-in zoom-in-95 duration-200 focus:outline-none
           ${className}
         `}
       >
@@ -72,12 +62,12 @@ export const Modal = ({
           <div className="flex items-center justify-between px-5 py-4 border-b border-border-default">
             <div>
               {title && (
-                <h3 id="modal-title" className="font-headline-sm text-headline-sm text-on-surface font-semibold">
+                <h3 id={titleId} className="font-headline-sm text-headline-sm text-on-surface font-semibold">
                   {title}
                 </h3>
               )}
               {description && (
-                <p className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
+                <p id={descriptionId} className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
                   {description}
                 </p>
               )}

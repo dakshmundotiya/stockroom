@@ -318,6 +318,195 @@ async function runBarcodeTests() {
     assert(rRestoreConflict.statusCode === 409 && rRestoreConflict.responseData.error === 'DuplicateBarcode', 'Restore blocks archived product whose barcode conflicts with active product');
 
     // -------------------------------------------------------------
+    // Test Group 4b: updateProduct Barcode Independence & Active/Archived Conflicts (Phase 22 Stage 2)
+    // -------------------------------------------------------------
+    console.log('\n[Test Group 4b: updateProduct Barcode Validation Independence]');
+    const editableProd = {
+      ...prodActive,
+      _id: new mongoose.Types.ObjectId(),
+      name: 'Editable Vase',
+      sku: 'VASE-10',
+      barcode: buildInternalEan13(10),
+      barcodeFormat: 'EAN13',
+      isArchived: false,
+      toJSON() { return { ...this, id: String(this._id), stockStatus: 'in-stock' }; },
+    };
+    const otherActive = {
+      ...prodActive,
+      _id: new mongoose.Types.ObjectId(),
+      name: 'Other Active Lamp',
+      sku: 'LAMP-99',
+      barcode: buildInternalEan13(99),
+      barcodeFormat: 'EAN13',
+      isArchived: false,
+    };
+    const archivedOwner = {
+      ...prodArch,
+      _id: new mongoose.Types.ObjectId(),
+      name: 'Archived Bowl',
+      sku: 'BOWL-OLD',
+      barcode: 'OLD-ARCH-BC',
+      barcodeFormat: 'CODE128',
+      isArchived: true,
+    };
+    const updatePool = [editableProd, otherActive, archivedOwner];
+
+    Product.findById = async (id) => updatePool.find((p) => String(p._id) === String(id)) || null;
+    Product.findOne = async (filter = {}) => {
+      if (filter.barcode) {
+        return updatePool.find((p) => p.barcode === filter.barcode && (!filter._id?.$ne || String(p._id) !== String(filter._id.$ne))) || null;
+      }
+      if (filter.sku) {
+        return updatePool.find((p) => p.sku === filter.sku && (!filter._id?.$ne || String(p._id) !== String(filter._id.$ne))) || null;
+      }
+      return null;
+    };
+
+    let lastUpdateDoc = null;
+    let lastUpdateOpts = null;
+    Product.findOneAndUpdate = async (_filter, updateDoc, opts) => {
+      lastUpdateDoc = updateDoc;
+      lastUpdateOpts = opts;
+      const merged = {
+        ...editableProd,
+        ...(updateDoc.$set || {}),
+        ...(updateDoc.$unset?.barcode ? { barcode: undefined } : {}),
+        ...(updateDoc.$unset?.sku ? { sku: undefined } : {}),
+      };
+      merged.toJSON = () => ({ ...merged, id: String(merged._id), stockStatus: 'in-stock' });
+      return merged;
+    };
+
+    // 1. Barcode-only update (without SKU) works cleanly and uses returnDocument: 'after'
+    const validNewEan = buildInternalEan13(42);
+    const rUpdBarcodeOnly = createMockRes();
+    await productController.updateProduct(
+      { params: { id: String(editableProd._id) }, body: { barcode: validNewEan, barcodeFormat: 'EAN13' } },
+      rUpdBarcodeOnly,
+      (e) => { throw e; }
+    );
+    assert(
+      rUpdBarcodeOnly.statusCode === 200 &&
+        lastUpdateDoc?.$set?.barcode === validNewEan &&
+        lastUpdateDoc?.$set?.barcodeFormat === 'EAN13' &&
+        lastUpdateOpts?.returnDocument === 'after' &&
+        lastUpdateOpts?.new === undefined,
+      'updateProduct updates barcode without SKU and uses returnDocument: "after"'
+    );
+
+    // 2. Barcode-only invalid value rejected independently of SKU
+    const rUpdBadBarcode = createMockRes();
+    await productController.updateProduct(
+      { params: { id: String(editableProd._id) }, body: { barcode: '1234567890123', barcodeFormat: 'EAN13' } },
+      rUpdBadBarcode,
+      (e) => { throw e; }
+    );
+    assert(
+      rUpdBadBarcode.statusCode === 400 && rUpdBadBarcode.responseData.error === 'InvalidBarcode',
+      'updateProduct rejects invalid barcode even when SKU is omitted'
+    );
+
+    // 3. Barcode clearing without SKU uses $unset for partial unique index safety
+    const rUpdClearBarcode = createMockRes();
+    await productController.updateProduct(
+      { params: { id: String(editableProd._id) }, body: { barcode: '   ' } },
+      rUpdClearBarcode,
+      (e) => { throw e; }
+    );
+    assert(
+      rUpdClearBarcode.statusCode === 200 &&
+        lastUpdateDoc?.$unset?.barcode === 1 &&
+        lastUpdateDoc?.$set?.barcodeFormat === null,
+      'updateProduct clears optional barcode via $unset without SKU'
+    );
+
+    // 4. SKU-only update does NOT trigger barcode validation (regression test for nested bug)
+    const rUpdSkuOnly = createMockRes();
+    await productController.updateProduct(
+      { params: { id: String(editableProd._id) }, body: { sku: 'VASE-11', barcodeFormat: 'INVALID_FORMAT' } },
+      rUpdSkuOnly,
+      (e) => { throw e; }
+    );
+    assert(
+      rUpdSkuOnly.statusCode === 200 &&
+        lastUpdateDoc?.$set?.sku === 'VASE-11' &&
+        lastUpdateDoc?.$set?.barcode === undefined &&
+        lastUpdateDoc?.$unset?.barcode === undefined,
+      'updateProduct SKU-only update does not run nested barcode validation'
+    );
+
+    // 5. Updating barcode with SKU validates both cleanly
+    const rUpdBoth = createMockRes();
+    await productController.updateProduct(
+      { params: { id: String(editableProd._id) }, body: { sku: 'VASE-12', barcode: 'CODE-OK-12', barcodeFormat: 'CODE128' } },
+      rUpdBoth,
+      (e) => { throw e; }
+    );
+    assert(
+      rUpdBoth.statusCode === 200 &&
+        lastUpdateDoc?.$set?.sku === 'VASE-12' &&
+        lastUpdateDoc?.$set?.barcode === 'CODE-OK-12' &&
+        lastUpdateDoc?.$set?.barcodeFormat === 'CODE128',
+      'updateProduct accepts valid SKU and barcode together'
+    );
+
+    // 6. Updating barcode rejects duplicate held by active product
+    const rUpdDupActive = createMockRes();
+    await productController.updateProduct(
+      { params: { id: String(editableProd._id) }, body: { barcode: otherActive.barcode } },
+      rUpdDupActive,
+      (e) => { throw e; }
+    );
+    assert(
+      rUpdDupActive.statusCode === 409 &&
+        rUpdDupActive.responseData.error === 'DuplicateBarcode' &&
+        !String(rUpdDupActive.responseData.message).includes('Archived'),
+      'updateProduct rejects barcode conflict against active product without SKU'
+    );
+
+    // 7. Updating barcode rejects duplicate held by archived product
+    const rUpdDupArchived = createMockRes();
+    await productController.updateProduct(
+      { params: { id: String(editableProd._id) }, body: { barcode: archivedOwner.barcode } },
+      rUpdDupArchived,
+      (e) => { throw e; }
+    );
+    assert(
+      rUpdDupArchived.statusCode === 409 &&
+        rUpdDupArchived.responseData.error === 'DuplicateBarcode' &&
+        String(rUpdDupArchived.responseData.message).includes('Archived Products'),
+      'updateProduct rejects barcode conflict against archived product without SKU'
+    );
+
+    // 8. restoreProduct passes barcode fallback to handleDuplicateSkuError on concurrent 11000 race
+    const restoreRaceProd = {
+      ...archivedOwner,
+      _id: new mongoose.Types.ObjectId(),
+      sku: 'RACE-SKU-1',
+      barcode: 'RACE-BC-99',
+    };
+    Product.findById = async () => restoreRaceProd;
+    Product.findOne = async () => null;
+    Product.findByIdAndUpdate = async () => {
+      const dupErr = new Error('E11000 duplicate key error');
+      dupErr.code = 11000;
+      dupErr.keyPattern = { barcode: 1 };
+      throw dupErr;
+    };
+    const rRestoreRace = createMockRes();
+    await productController.restoreProduct(
+      { params: { id: String(restoreRaceProd._id) } },
+      rRestoreRace,
+      (e) => { throw e; }
+    );
+    assert(
+      rRestoreRace.statusCode === 409 &&
+        rRestoreRace.responseData.error === 'DuplicateBarcode' &&
+        String(rRestoreRace.responseData.message).includes('RACE-BC-99'),
+      'restoreProduct surfaces product barcode on concurrent 11000 duplicate-key race'
+    );
+
+    // -------------------------------------------------------------
     // Test Group 5: CSV Exact Identifier Preservation & Print Geometry Check
     // -------------------------------------------------------------
     console.log('\n[Test Group 5: CSV Exact Barcode Preservation]');
