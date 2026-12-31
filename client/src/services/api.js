@@ -13,13 +13,16 @@ export const api = axios.create({
   },
 });
 
-// Response interceptor to catch unexpected 401s (e.g. session expired mid-session)
+// Response interceptor to catch unexpected 401s and read-only demo rejections
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response && error.response.status === 401) {
+    const status = error.response?.status;
+    const errorCode = error.response?.data?.error;
+
+    if (status === 401) {
       const url = error.config?.url || '';
-      const isAuthEndpoint = url.includes('/auth/login') || url.includes('/auth/me');
+      const isAuthEndpoint = url.includes('/auth/login') || url.includes('/auth/me') || url.includes('/auth/demo');
       if (!isAuthEndpoint && typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('stockroom:session-expired', {
@@ -27,7 +30,14 @@ api.interceptors.response.use(
           })
         );
       }
+    } else if (status === 403 && errorCode === 'DemoReadOnly' && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('stockroom:demo-readonly', {
+          detail: { message: 'This is a read-only demo. Changes cannot be saved.' },
+        })
+      );
     }
+
     return Promise.reject(error);
   }
 );

@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
-const { verifyToken, clearAuthCookie, COOKIE_NAME } = require('../utils/token');
+const { verifyToken, verifyDemoToken, clearAuthCookie, COOKIE_NAME } = require('../utils/token');
+const { isDemoModeEnabled } = require('../middleware/demoModeMiddleware');
 const { User } = require('../models');
 
 /**
@@ -30,8 +31,9 @@ const requireAuth = async (req, res, next) => {
   }
 
   try {
-    // Verify signature and expiration
-    const decoded = verifyToken(token);
+    const demoMode = isDemoModeEnabled();
+    // Verify signature and expiration (demo service uses demo secret; prod uses owner secret)
+    const decoded = demoMode ? verifyDemoToken(token) : verifyToken(token);
 
     if (!decoded || !decoded.userId) {
       if (hasCookie) clearAuthCookie(res);
@@ -39,6 +41,24 @@ const requireAuth = async (req, res, next) => {
         success: false,
         error: 'InvalidToken',
         message: 'Invalid session token payload.',
+      });
+    }
+
+    // Strict isolation between demo and production sessions
+    if (demoMode && (decoded.isDemo !== true || decoded.role !== 'demo')) {
+      if (hasCookie) clearAuthCookie(res);
+      return res.status(401).json({
+        success: false,
+        error: 'InvalidToken',
+        message: 'A valid demo session token is required.',
+      });
+    }
+    if (!demoMode && (decoded.isDemo === true || decoded.role === 'demo')) {
+      if (hasCookie) clearAuthCookie(res);
+      return res.status(401).json({
+        success: false,
+        error: 'InvalidToken',
+        message: 'Demo session tokens are not accepted on production.',
       });
     }
 
@@ -53,7 +73,18 @@ const requireAuth = async (req, res, next) => {
           message: 'The account associated with this session no longer exists.',
         });
       }
-      req.user = user;
+      if (demoMode) {
+        req.user = {
+          _id: user._id,
+          id: user._id,
+          email: user.email,
+          username: user.username,
+          isDemo: true,
+          role: 'demo',
+        };
+      } else {
+        req.user = user;
+      }
     } else if (process.env.NODE_ENV === 'production') {
       // Never bypass user verification during a database outage in production
       return res.status(503).json({
@@ -68,6 +99,7 @@ const requireAuth = async (req, res, next) => {
         id: decoded.userId,
         email: decoded.email,
         username: decoded.username,
+        ...(demoMode ? { isDemo: true, role: 'demo' } : {}),
       };
     }
 

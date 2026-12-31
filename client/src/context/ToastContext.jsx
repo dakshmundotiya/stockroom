@@ -6,6 +6,7 @@ const ToastContext = createContext(null);
 export const ToastProvider = ({ children }) => {
   const [toasts, setToasts] = useState([]);
   const lastSessionToastRef = useRef(0);
+  const lastDemoToastRef = useRef(0);
 
   const removeToast = useCallback((id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -42,6 +43,24 @@ export const ToastProvider = ({ children }) => {
 
     window.addEventListener('stockroom:session-expired', handleSessionExpired);
     return () => window.removeEventListener('stockroom:session-expired', handleSessionExpired);
+  }, [addToast]);
+
+  // Surface a clear warning toast when a write action is blocked in read-only demo mode
+  useEffect(() => {
+    const handleDemoReadOnly = (event) => {
+      const now = Date.now();
+      if (now - lastDemoToastRef.current < 2000) return;
+      lastDemoToastRef.current = now;
+      addToast({
+        type: 'warning',
+        title: 'Read-Only Demo',
+        message: event?.detail?.message || 'This is a read-only demo. Changes cannot be saved.',
+        duration: 4500,
+      });
+    };
+
+    window.addEventListener('stockroom:demo-readonly', handleDemoReadOnly);
+    return () => window.removeEventListener('stockroom:demo-readonly', handleDemoReadOnly);
   }, [addToast]);
 
   return (

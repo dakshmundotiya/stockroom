@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Store, Lock, Mail, ArrowRight, AlertCircle } from 'lucide-react';
+import { Store, Lock, Mail, ArrowRight, AlertCircle, Eye } from 'lucide-react';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import Card from '../components/common/Card';
@@ -11,12 +11,16 @@ export const LoginPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { addToast } = useToast();
-  const { login, isAuthenticated } = useAuth();
+  const { login, loginDemo, isAuthenticated, authConfig } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isDemoLoading, setIsDemoLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+
+  const showDemoButton = Boolean(authConfig?.demoEnabled || authConfig?.demoUrl);
+  const isBusy = isLoading || isDemoLoading;
 
   // Destination after successful authentication
   const from = location.state?.from?.pathname || '/overview';
@@ -30,7 +34,7 @@ export const LoginPage = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (isLoading) return;
+    if (isBusy) return;
     setErrorMessage('');
 
     if (!email || !password) {
@@ -63,6 +67,45 @@ export const LoginPage = () => {
       });
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleTryDemo = async () => {
+    if (isBusy) return;
+    setErrorMessage('');
+
+    // Production instance: redirect cleanly to the isolated demo service
+    if (!authConfig?.demoEnabled && authConfig?.demoUrl) {
+      window.location.assign(authConfig.demoUrl);
+      return;
+    }
+
+    // Demo instance: start short-lived read-only demo session
+    try {
+      setIsDemoLoading(true);
+      await loginDemo();
+      addToast({
+        type: 'info',
+        title: 'Demo Mode Active',
+        message: "You're exploring sample data. Changes are disabled.",
+      });
+      navigate(from, { replace: true });
+    } catch (err) {
+      const serverMessage =
+        err.response?.data?.message ||
+        (err.code === 'ECONNABORTED'
+          ? 'The request timed out. Please check your connection and try again.'
+          : !err.response
+            ? 'Unable to reach the server. Please check your connection and try again.'
+            : 'Unable to start demo mode right now.');
+      setErrorMessage(serverMessage);
+      addToast({
+        type: 'error',
+        title: 'Demo Unavailable',
+        message: serverMessage,
+      });
+    } finally {
+      setIsDemoLoading(false);
     }
   };
 
@@ -102,9 +145,9 @@ export const LoginPage = () => {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="owner@stockroom.com"
-              disabled={isLoading}
+              disabled={isBusy}
               required
-              autoFocus
+              autoFocus={!authConfig?.demoEnabled}
             />
 
             <Input
@@ -114,7 +157,7 @@ export const LoginPage = () => {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••••••"
-              disabled={isLoading}
+              disabled={isBusy}
               required
             />
 
@@ -123,6 +166,7 @@ export const LoginPage = () => {
                 type="submit"
                 variant="primary"
                 isLoading={isLoading}
+                disabled={isBusy}
                 iconRight={ArrowRight}
                 className="w-full"
               >
@@ -130,6 +174,27 @@ export const LoginPage = () => {
               </Button>
             </div>
           </form>
+
+          {showDemoButton && (
+            <div className="mt-4 pt-4 border-t border-border-default space-y-2">
+              <Button
+                type="button"
+                variant="outline"
+                isLoading={isDemoLoading}
+                disabled={isBusy}
+                iconLeft={Eye}
+                onClick={handleTryDemo}
+                className="w-full"
+              >
+                Try Live Demo →
+              </Button>
+              <p className="text-[11px] text-muted text-center leading-snug">
+                {authConfig?.demoEnabled
+                  ? 'Explore read-only sample data — no credentials needed.'
+                  : 'Opens the isolated read-only Stockroom demo.'}
+              </p>
+            </div>
+          )}
         </Card>
 
         {/* Footer Note */}

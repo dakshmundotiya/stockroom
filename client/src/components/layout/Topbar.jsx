@@ -43,7 +43,7 @@ const SearchThumb = ({ src, alt }) => {
 export const Topbar = ({ onToggleSidebar, onQuickAdd }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, isDemoMode } = useAuth();
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
@@ -286,6 +286,8 @@ export const Topbar = ({ onToggleSidebar, onQuickAdd }) => {
           variant="primary"
           iconLeft={Plus}
           onClick={onQuickAdd}
+          disabled={isDemoMode}
+          title={isDemoMode ? 'This is a read-only demo. Changes cannot be saved.' : 'Add Product'}
           className="shrink-0"
         >
           <span className="hidden sm:inline">Add Product</span>

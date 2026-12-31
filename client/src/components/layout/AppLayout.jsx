@@ -1,10 +1,11 @@
 import React, { useState, useCallback, Suspense } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Eye } from 'lucide-react';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
 import ProductFormModal from '../products/ProductFormModal';
 import ErrorBoundary from '../common/ErrorBoundary';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useInventory } from '../../context/InventoryContext';
 import categoryService from '../../services/categoryService';
@@ -24,10 +25,19 @@ export const AppLayout = () => {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [serverError, setServerError] = useState('');
 
+  const { isDemoMode } = useAuth();
   const { addToast } = useToast();
   const { refreshSummary } = useInventory();
 
   const handleOpenQuickAdd = useCallback(async () => {
+    if (isDemoMode) {
+      addToast({
+        type: 'warning',
+        title: 'Read-Only Demo',
+        message: 'This is a read-only demo. Changes cannot be saved.',
+      });
+      return;
+    }
     setServerError('');
     setIsQuickAddOpen(true);
     try {
@@ -36,7 +46,7 @@ export const AppLayout = () => {
     } catch {
       // Keep previous list quietly
     }
-  }, []);
+  }, [isDemoMode, addToast]);
 
   const handleQuickAddSubmit = async (payload, imageFile = null) => {
     if (isSubmitting || isUploadingImage) return;
@@ -110,6 +120,18 @@ export const AppLayout = () => {
 
       {/* Main Routed Content Area */}
       <main className="md:pl-60 pt-16 flex-1 flex flex-col w-full min-h-screen">
+        {isDemoMode && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="w-full bg-warning-container border-b border-status-low-stock-border px-4 sm:px-6 lg:px-8 py-2"
+          >
+            <div className="max-w-7xl mx-auto flex items-center justify-center sm:justify-start gap-2 text-warning text-label-sm font-medium">
+              <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>DEMO MODE — You're exploring sample data. Changes are disabled.</span>
+            </div>
+          </div>
+        )}
         <div className="flex-1 w-full p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
           <ErrorBoundary
             resetKeys={[location.pathname]}

@@ -114,9 +114,17 @@ const createLoginRateLimiter = ({
 
 const loginRateLimiter = createLoginRateLimiter();
 
+// Dedicated rate limiter for passwordless public demo login: counts every request (including 2xx)
+const demoLoginRateLimiter = createLoginRateLimiter({
+  windowMs: parsePositiveInt(process.env.DEMO_RATE_LIMIT_WINDOW_MS, DEFAULT_WINDOW_MS),
+  max: parsePositiveInt(process.env.DEMO_RATE_LIMIT_MAX, 20),
+  skipSuccessfulRequests: false,
+});
+
 module.exports = {
   DEFAULT_WINDOW_MS,
   DEFAULT_MAX_ATTEMPTS,
   createLoginRateLimiter,
   loginRateLimiter,
+  demoLoginRateLimiter,
 };

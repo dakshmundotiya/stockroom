@@ -6,12 +6,28 @@ import api from './api';
  */
 export const authService = {
   /**
+   * Fetch public non-sensitive auth configuration (demo availability / link)
+   */
+  async getConfig() {
+    const response = await api.get('/auth/config');
+    return response.data;
+  },
+
+  /**
    * Log in with email and password
    * @param {string} email
    * @param {string} password
    */
   async login(email, password) {
     const response = await api.post('/auth/login', { email, password });
+    return response.data;
+  },
+
+  /**
+   * Enter short-lived read-only demo session (available only on demo service)
+   */
+  async loginDemo() {
+    const response = await api.post('/auth/demo');
     return response.data;
   },
 

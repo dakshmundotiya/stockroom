@@ -5,6 +5,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const mongoose = require('mongoose');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
+const { demoReadOnlyGuard } = require('./middleware/demoModeMiddleware');
 const authRoutes = require('./routes/authRoutes');
 const categoryRoutes = require('./routes/categoryRoutes');
 const productRoutes = require('./routes/productRoutes');
@@ -132,6 +133,9 @@ const corsMiddleware = cors((req, callback) => {
 });
 
 app.use('/api', corsMiddleware);
+
+// Global read-only enforcement when DEMO_MODE=true (exempts POST /api/auth/demo & /api/auth/logout)
+app.use('/api', demoReadOnlyGuard);
 
 // Body and Cookie Parsers (image uploads use multipart/form-data via Multer)
 app.use(express.json({ limit: '2mb' }));

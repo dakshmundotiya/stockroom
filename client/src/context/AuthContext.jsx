@@ -13,10 +13,38 @@ const clearSessionViewPreference = () => {
   }
 };
 
+const DEFAULT_AUTH_CONFIG = {
+  demoEnabled: false,
+  demoMode: false,
+  demoUrl: null,
+};
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [authConfig, setAuthConfig] = useState(DEFAULT_AUTH_CONFIG);
+  const [isConfigLoading, setIsConfigLoading] = useState(true);
+
+  /**
+   * Fetch public non-sensitive auth configuration (demo availability / link)
+   */
+  const loadAuthConfig = useCallback(async () => {
+    try {
+      setIsConfigLoading(true);
+      const res = await authService.getConfig();
+      const data = res?.data;
+      setAuthConfig({
+        demoEnabled: Boolean(data?.demoEnabled),
+        demoMode: Boolean(data?.demoMode),
+        demoUrl: typeof data?.demoUrl === 'string' && data.demoUrl.trim() ? data.demoUrl.trim() : null,
+      });
+    } catch {
+      setAuthConfig(DEFAULT_AUTH_CONFIG);
+    } finally {
+      setIsConfigLoading(false);
+    }
+  }, []);
 
   /**
    * Check current session on mount via GET /api/auth/me
@@ -42,7 +70,8 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     checkAuth();
-  }, [checkAuth]);
+    loadAuthConfig();
+  }, [checkAuth, loadAuthConfig]);
 
   // Listen for global session expiration events (from API interceptor)
   useEffect(() => {
@@ -71,6 +100,18 @@ export const AuthProvider = ({ children }) => {
   };
 
   /**
+   * Enter read-only demo session on the dedicated demo service
+   */
+  const loginDemo = async () => {
+    const data = await authService.loginDemo();
+    if (data && data.user) {
+      setUser(data.user);
+      setIsAuthenticated(true);
+    }
+    return data;
+  };
+
+  /**
    * Sign out and clear state
    */
   const logout = async () => {
@@ -83,13 +124,21 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const isDemoMode = Boolean(
+    user?.isDemo === true || user?.role === 'demo' || authConfig.demoMode === true
+  );
+
   return (
     <AuthContext.Provider
       value={{
         user,
         isAuthenticated,
         isLoading,
+        isDemoMode,
+        authConfig,
+        isConfigLoading,
         login,
+        loginDemo,
         logout,
         checkAuth,
       }}

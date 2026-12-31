@@ -7,16 +7,19 @@ dotenv.config({ path: path.resolve(__dirname, '.env') });
 
 const app = require('./app');
 const connectDB = require('./config/db');
-const { validateJwtSecret } = require('./utils/token');
+const { validateJwtSecret, validateDemoJwtSecret } = require('./utils/token');
+const { isDemoModeEnabled } = require('./middleware/demoModeMiddleware');
 const {
   startNotificationWorker,
   stopNotificationWorker,
   getNotificationWorkerStatus,
 } = require('./utils/notificationWorker');
 
-// Fail fast in production if JWT_SECRET is missing, short, or a placeholder/fallback
+// Fail fast in production if JWT secret(s) are missing, short, placeholder/fallback, or not separated
 if (process.env.NODE_ENV === 'production') {
-  const jwtCheck = validateJwtSecret(process.env);
+  const jwtCheck = isDemoModeEnabled(process.env)
+    ? validateDemoJwtSecret(process.env)
+    : validateJwtSecret(process.env);
   if (!jwtCheck.valid) {
     console.error(`❌ [Startup Configuration Error] ${jwtCheck.reason}`);
     process.exit(1);

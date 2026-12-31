@@ -43,6 +43,7 @@ const OFFLINE_SUITES = [
   { key: 'barcodes', file: 'testBarcodes.js', label: 'Barcodes & QR Codes' },
   { key: 'notifications', file: 'testNotifications.js', label: 'Notifications (Offline)' },
   { key: 'deployment', file: 'testDeployment.js', label: 'Single-Origin SPA & Deployment' },
+  { key: 'demo', file: 'testDemo.js', label: 'Read-Only Demo Mode & Safety' },
 ];
 
 const LIVE_SUITES = [

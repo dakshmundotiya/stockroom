@@ -29,7 +29,7 @@ import { useInventory } from '../../context/InventoryContext';
  */
 export const Sidebar = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, isDemoMode, logout } = useAuth();
   const { summary, settings } = useInventory();
   const closeButtonRef = useRef(null);
   const shopName = settings?.shopName || 'Stockroom Boutique';
@@ -242,9 +242,16 @@ export const Sidebar = ({ isOpen, onClose }) => {
                 {user?.username ? user.username.substring(0, 2) : 'RS'}
               </div>
               <div className="flex flex-col min-w-0">
-                <span className="font-body-md text-on-surface font-semibold truncate leading-tight">
-                  {user?.username || 'Rajesh Sharma'}
-                </span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-body-md text-on-surface font-semibold truncate leading-tight">
+                    {user?.username || 'Rajesh Sharma'}
+                  </span>
+                  {isDemoMode && (
+                    <span className="px-1.5 py-0.5 rounded bg-warning-container border border-status-low-stock-border text-warning text-[10px] font-semibold uppercase tracking-wide shrink-0">
+                      Demo
+                    </span>
+                  )}
+                </div>
                 <span className="font-body-sm text-on-surface-variant truncate">
                   {user?.email || 'Admin / Owner'}
                 </span>
